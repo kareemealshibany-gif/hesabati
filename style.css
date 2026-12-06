@@ -29,7 +29,7 @@ nav.tabs button.on{background:linear-gradient(135deg,var(--a1),var(--a2));color:
 .hero .row b{font-size:17px;font-weight:600}
 .grid2{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-bottom:14px}
 .grid3{display:grid;grid-template-columns:repeat(3,1fr);gap:12px;margin-bottom:14px}
-@media(max-width:620px){.grid2{grid-template-columns:1fr}.hero .big{font-size:32px}}
+@media(max-width:620px){.grid2{grid-template-columns:1fr}.hero .big{font-size:clamp(44px,13vw,64px)}}
 .card{background:var(--card);border:1px solid var(--line);border-radius:20px;padding:16px 18px;margin-bottom:12px}
 .stat .lab{color:var(--ink2);font-size:13px}
 .stat .v{font-size:24px;font-weight:600;margin-top:2px}
@@ -236,3 +236,117 @@ details.fold{margin-bottom:12px}
 details.fold:not(.sg)>summary{margin-bottom:6px}
 .sgroups{display:block}
 @media(prefers-reduced-motion:reduce){.morepanel,.morepanel button,details.fold>summary{animation:none !important;transition:none !important}}
+
+/* ===== v19 performance + motion ===== */
+/* 1. background blobs: plain gradients (no blur filter), transform-only animation */
+body::before,body::after{filter:none;background:none}
+body::before{width:520px;height:520px;background:radial-gradient(closest-side,color-mix(in srgb,var(--a2) 50%,transparent),transparent)}
+body::after{width:480px;height:480px;background:radial-gradient(closest-side,color-mix(in srgb,var(--a1) 42%,transparent),transparent)}
+/* 2. backdrop blur only on the few layers that float over content */
+.card,.mini,.btn,.ratepill,.nbtn,.chips button,.pick .pk,details.fold>summary{-webkit-backdrop-filter:none;backdrop-filter:none}
+@media(min-width:900px){html[data-q="0"] .card,html[data-q="0"] details.fold>summary{-webkit-backdrop-filter:blur(14px) saturate(1.5);backdrop-filter:blur(14px) saturate(1.5)}}
+.btn,.ratepill,.nbtn,.chips button{transition:transform .35s var(--spring),border-color .2s}
+/* 3. transform-only transitions */
+.hero{transition:transform .5s var(--spring)}
+.hero-wrap:hover .hero,.hero-wrap:active .hero{will-change:transform}
+.hero>*{transform:translate3d(calc(var(--px,0px)*.7),calc(var(--py,0px)*.7),24px)}
+.hero::before{will-change:auto}
+.card.stat{transform:perspective(700px) rotateX(var(--rx,0deg)) rotateY(var(--ry,0deg));transition:transform .45s var(--spring)}
+/* floating glass orbs inside the balance card (parallax with tilt, float with transform only) */
+.orb{position:absolute;border-radius:50%;pointer-events:none;background:radial-gradient(circle at 32% 28%,rgba(255,255,255,.55),rgba(255,255,255,.08) 60%,transparent 70%);box-shadow:inset 0 1px 1px rgba(255,255,255,.5)}
+.orb.o1{width:46px;height:46px;top:16px;inset-inline-end:26px;transform:translate3d(calc(var(--px,0px)*-2.2),calc(var(--py,0px)*-2.2),48px);animation:orbf 6s ease-in-out infinite alternate}
+.orb.o2{width:24px;height:24px;bottom:58px;inset-inline-start:30%;transform:translate3d(calc(var(--px,0px)*-3),calc(var(--py,0px)*-3),60px);animation:orbf 8s ease-in-out -3s infinite alternate}
+@keyframes orbf{from{translate:0 0}to{translate:6px -14px}}
+/* 4. page transition: staggered rise + soft 3D tip, only while #app has .enter */
+#app.enter>*{animation:rise .55s var(--spring) backwards}
+#app.enter>*:nth-child(1){animation-delay:0s}#app.enter>*:nth-child(2){animation-delay:.03s}#app.enter>*:nth-child(3){animation-delay:.06s}#app.enter>*:nth-child(4){animation-delay:.09s}#app.enter>*:nth-child(5){animation-delay:.12s}#app.enter>*:nth-child(6){animation-delay:.15s}#app.enter>*:nth-child(7){animation-delay:.18s}#app.enter>*:nth-child(n+8){animation-delay:.21s}
+#app.enter .tx{animation:txin .5s var(--spring) backwards}
+#app.enter .tx:nth-child(2){animation-delay:.1s}#app.enter .tx:nth-child(3){animation-delay:.14s}#app.enter .tx:nth-child(4){animation-delay:.18s}#app.enter .tx:nth-child(5){animation-delay:.22s}#app.enter .tx:nth-child(n+6){animation-delay:.26s}
+@keyframes txin{from{opacity:0;transform:translateX(18px)}}
+@keyframes rise{from{opacity:0;transform:translate3d(0,18px,0) scale(.97)}}
+/* 5. long lists: skip rendering off-screen rows */
+.tx{content-visibility:auto;contain-intrinsic-size:auto 66px}
+/* 6. pause background motion while scrolling or tab hidden */
+html.scrolling body::before,html.scrolling body::after,html.scrolling .hero::after,html.scrolling .orb,html.scrolling .spark,html.hidden *{animation-play-state:paused !important}
+/* 7. lighter on phones */
+@media(max-width:620px){body::before{width:360px;height:360px}body::after{width:340px;height:340px}.orb.o2{display:none}}
+/* 8. adaptive quality levels (set by app.js: 0 high, 1 medium, 2 low) */
+html[data-q="1"] body::before,html[data-q="1"] body::after,html[data-q="1"] .hero::after,html[data-q="1"] .orb,html[data-q="1"] .spark{animation:none}
+html[data-q="1"] nav.tabs,html[data-q="1"] .morepanel{-webkit-backdrop-filter:none;backdrop-filter:none;background:var(--glass2)}
+html[data-q="1"] .chart rect{animation:none}
+html[data-q="2"] *,html[data-q="2"] *::before,html[data-q="2"] *::after{animation:none !important;transition:none !important;-webkit-backdrop-filter:none !important;backdrop-filter:none !important}
+html[data-q="2"] body::before,html[data-q="2"] body::after,html[data-q="2"] .orb{display:none}
+html[data-q="2"] .hero,html[data-q="2"] .card.stat{transform:none !important}
+html[data-q="2"] .hero>*{transform:none}
+html[data-q="2"] nav.tabs,html[data-q="2"] .morepanel,html[data-q="2"] .modal{background:var(--card2)}
+html[data-q="2"] body{background:radial-gradient(500px 300px at 85% -40px,color-mix(in srgb,var(--a2) 22%,transparent),transparent 70%),var(--bg)}
+@media(prefers-reduced-motion:reduce){.card.stat,.hero>*,.orb{transform:none !important}}
+
+/* ===== v20 ===== */
+#app{padding-bottom:120px}
+.fbar{display:flex;gap:8px;align-items:center;margin:0 0 12px}
+.fbar .btn{min-height:46px}
+.fbadge{display:inline-grid;place-items:center;min-width:22px;height:22px;padding:0 6px;border-radius:99px;background:var(--a1);color:var(--onacc);font-size:12px;font-weight:700;margin-inline-start:6px}
+.fbar .btn.primary .fbadge{background:var(--onacc);color:var(--a1)}
+.clhead{margin:20px 0 8px;padding:12px 16px;border-radius:18px;border:1px solid var(--glassb);background:linear-gradient(145deg,var(--glass2),var(--glass));box-shadow:inset 0 1px 0 var(--hi)}
+.clname{font-weight:700;font-size:17px}
+.clname small{font-weight:400;color:var(--ink3);font-size:12px;margin-inline-start:6px}
+.cltot{display:flex;gap:6px 16px;flex-wrap:wrap;margin-top:6px;font-size:13px;color:var(--ink2)}
+.cltot b{color:var(--ink);font-weight:600}
+#fab{position:fixed;z-index:30;inset-inline-start:18px;bottom:calc(18px + env(safe-area-inset-bottom,0px));display:flex;flex-direction:column;align-items:flex-start;gap:10px}
+.fabbtn{width:58px;height:58px;border-radius:50%;border:0;cursor:pointer;color:var(--onacc);background:linear-gradient(135deg,var(--a1),var(--a2));box-shadow:0 10px 24px color-mix(in srgb,var(--a1) 45%,transparent),0 3px 8px rgba(0,0,0,.3),inset 0 1.5px 0 rgba(255,255,255,.6);display:grid;place-items:center;transition:transform .35s var(--spring)}
+.fabbtn span{font-size:32px;line-height:1;font-weight:300;transition:transform .35s var(--spring)}
+#fab.open .fabbtn span{transform:rotate(135deg)}
+.fabbtn:active{transform:scale(.9)}
+.fabmenu{display:flex;flex-direction:column;gap:8px;opacity:0;transform:translateY(12px) scale(.9);transform-origin:bottom;pointer-events:none;transition:opacity .2s,transform .3s var(--spring)}
+#fab.open .fabmenu{opacity:1;transform:none;pointer-events:auto}
+.fabmenu .btn{min-height:50px;min-width:130px;font-size:16px;background:var(--card2)}
+.fabmenu .btn.primary{background:linear-gradient(135deg,var(--a1),var(--a2))}
+body:has(#modal-root .ov) #fab{display:none}
+html[data-q="2"] .fabmenu{transition:none}
+@media print{#fab{display:none !important}}
+.tx{flex-wrap:wrap}
+.tx .main{flex:1 1 120px}
+.tx .actions{flex:0 0 100%;justify-content:flex-end;margin:0 0 2px}
+
+/* ===== v21 Apple-style layout (glass + full color theming + Dubai-style font) ===== */
+:root{--bg:color-mix(in srgb,var(--a2) 7%,#06060a)}
+html[data-theme=light]{--bg:color-mix(in srgb,var(--a2) 11%,#f4f4f8)}
+body{font-family:Dubai,"Dubai Pro",Tajawal,"Noto Sans Arabic","Segoe UI",system-ui,-apple-system,Tahoma,sans-serif;font-size:16px;line-height:1.6;letter-spacing:0;-webkit-font-smoothing:antialiased}
+button,input,select,textarea{font-family:inherit}
+#app{max-width:1040px;padding:34px 22px 130px}
+header.top h1{font-size:clamp(34px,6vw,52px);font-weight:700;margin-bottom:4px}
+.num,.hero .big,.hero .big2,.stat .v,.hero .row b,.clhead b{letter-spacing:-.02em;font-variant-numeric:tabular-nums}
+h2.h{font-size:clamp(22px,4vw,30px);font-weight:700;margin:48px 0 16px}
+.card,.mini{border-radius:28px;padding:22px 24px;margin-bottom:16px}
+.mini{border-radius:20px}
+.hero-wrap{margin:8px 0 18px}
+.hero{border-radius:34px;padding:34px 28px 26px}
+.hero .lab{font-size:15px;opacity:.8}
+.hero .big{font-size:clamp(46px,13vw,84px);font-weight:700;line-height:1.05;margin:8px 0 4px}
+.hero .big2{font-size:clamp(20px,5vw,30px);font-weight:500;opacity:.85;margin-bottom:22px}
+.hero .row{padding-top:18px}
+.hero .row span{font-size:13px}
+.hero .row b{font-size:20px;font-weight:600;white-space:nowrap}
+.stat .lab{font-size:14px}
+.stat .v{font-size:clamp(28px,7vw,40px);font-weight:700;line-height:1.15;margin-top:6px}
+.stat .v2{font-size:15px}
+.monthbar .m{font-size:20px;font-weight:600}
+.btn{font-weight:600;min-height:46px;padding:10px 22px}
+.quick .btn{border-radius:22px;min-height:58px;font-size:17px;font-weight:600}
+.tx{padding:16px 2px;border-bottom:1px solid var(--line);border-radius:0}
+.tx:hover{background:transparent;transform:none}
+.ico{width:40px;height:40px}
+.bar{height:6px}
+.clhead{background:transparent;border:0;border-bottom:1px solid var(--line);border-radius:0;padding:10px 2px;margin:34px 0 12px;box-shadow:none}
+.clname{font-size:22px;font-weight:700}
+details.fold>summary{min-height:60px;border-radius:22px}
+.modal{border-radius:30px}
+/* scroll-driven reveal */
+.reveal{opacity:0;transform:translate3d(0,34px,0);transition:opacity .8s cubic-bezier(.2,.7,.2,1),transform .8s cubic-bezier(.2,.7,.2,1);animation:none !important}
+.reveal.in{opacity:1;transform:none}
+html[data-q="2"] .reveal,html[data-q="1"] .reveal.in{transition:none}
+@media(prefers-reduced-motion:reduce){.reveal{opacity:1;transform:none;transition:none}}
+@media(max-width:620px){.hero .row b{font-size:17px}.hero{padding:28px 22px 22px}}
+@media(min-width:900px){#app{padding-top:56px}.hero{padding:48px 44px 36px}.grid2{gap:18px}.grid3{gap:18px}}
+.orb.o2{display:none}
