@@ -1,6 +1,6 @@
 (function () {
 'use strict';
-var KEY = 'hesabati-v1', APP_V = 13, APP_DATE = '2026-12-07';
+var KEY = 'hesabati-v1', APP_V = 15, APP_DATE = '2026-12-07';
 var MONTHS = ['كانون الثاني','شباط','آذار','نيسان','أيار','حزيران','تموز','آب','أيلول','تشرين الأول','تشرين الثاني','كانون الأول'];
 var WEEK = ['سبت','أحد','اثنين','ثلاثاء','أربعاء','خميس','جمعة'];
 var SOURCES = ['راتب الشغل','فريلانس','أخرى'];
@@ -37,6 +37,20 @@ function idb(mode, fn) {
 }
 function setDirty(v) { try { if (v) localStorage.setItem(KEY + '-dirty', '1'); else localStorage.removeItem(KEY + '-dirty'); } catch (e) {} }
 function isDirty() { try { return localStorage.getItem(KEY + '-dirty') === '1'; } catch (e) { return false; } }
+var FSHASH = 'hesabati-fs-hash';
+function fsPill() {
+  if (!FS.supported || !FS.handle) return '';
+  var ok = FS.status === 'ok';
+  return '<button class="ratepill ' + (ok ? 'drv-ok' : 'drv-signedout') + '" id="fspill" data-act="' + (ok ? 'nav' : 'fsgrant') + '"' + (ok ? ' data-v="set"' : '') + '>' + fsPillText() + '</button>';
+}
+function fsPillText() { return FS.status === 'ok' ? '💾 انحفظ باللابتوب' + (FS.last ? ' ' + FS.last : '') : FS.status === 'conflict' ? '💾 بانتظار قرارك' : '💾 دوس لتحديث ملف اللابتوب'; }
+function fsPillUpdate() { var e = document.getElementById('fspill'); if (e) { e.textContent = fsPillText(); e.className = 'ratepill ' + (FS.status === 'ok' ? 'drv-ok' : 'drv-signedout'); } }
+var fsGestureArmed = false;
+function armFsGesture() {
+  if (fsGestureArmed || FS.status !== 'needperm' || !FS.handle) return; fsGestureArmed = true;
+  var h = function (e) { document.removeEventListener('click', h, true); document.removeEventListener('keydown', h, true); fsGestureArmed = false; if (FS.status === 'needperm' && FS.handle && !(e.target && e.target.closest && e.target.closest('[data-act=fsgrant]'))) fsGrant(); };
+  document.addEventListener('click', h, true); document.addEventListener('keydown', h, true);
+}
 var fsTimer = null, fsBusy = Promise.resolve();
 function fsQueue() {
   if (ENC.locked || FS.status !== 'ok' || !FS.handle) return;
@@ -45,8 +59,10 @@ function fsQueue() {
 }
 function fsWrite() {
   if (ENC.locked || FS.status !== 'ok' || !FS.handle) return Promise.resolve();
+  var wh = dhash(S);
   return packData(S).then(function (data) { return FS.handle.createWritable().then(function (w) { return w.write(data).then(function () { return w.close(); }); }); }).then(function () {
-    setDirty(false); FS.last = new Date().toTimeString().slice(0, 5); var el = document.getElementById('fslast'); if (el) el.textContent = FS.last;
+    setDirty(false); try { localStorage.setItem(FSHASH, wh); } catch (e) {} FS.last = new Date().toTimeString().slice(0, 5); var el = document.getElementById('fslast'); if (el) el.textContent = FS.last; fsPillUpdate();
+    if (FS.note) { FS.note = false; toast('اتحدّث ملف اللابتوب بآخر بيانات من غوغل درايف ' + FS.last); }
   }).catch(function (e) { setDirty(true); FS.status = 'needperm'; FS.err = String(e && e.message || e); render(); });
 }
 function normalize(d) { var b = blank(); for (var k in b) if (!(k in d)) d[k] = b[k]; return d; }
@@ -106,7 +122,9 @@ function fsReadAndUse(handle) {
     if (!d) { FS.status = 'bad'; FS.err = 'الملف مشفّر بعبارة تانية أو مو بصيغة بيانات التطبيق'; return; }
     var local = S, same = stable(d) === stable(local);
     var localEmpty = !local.tx.length && !local.jobs.length && !local.wexp.length && !(local.saves || []).length && !(local.rec || []).length && !(local.debts || []).length && !Object.keys(local.rates).length;
-    if (same || (localEmpty && !isDirty())) { S = d; persistLocal(); FS.status = 'ok'; setDirty(false); return; }
+    if (same || (localEmpty && !isDirty())) { S = d; persistLocal(); try { localStorage.setItem(FSHASH, dhash(d)); } catch (e) {} FS.status = 'ok'; setDirty(false); return; }
+    /* the file is exactly what this laptop wrote last time (nobody edited it), so it is only stale: bring it up to date, no question asked */
+    if (!same && !localEmpty && localStorage.getItem(FSHASH) === dhash(d)) { FS.status = 'ok'; FS.note = true; return fsWrite(); }
     /* two different copies: never choose silently */
     FS.status = 'conflict'; FS.fileData = d;
     var dirty = isDirty();
@@ -130,7 +148,7 @@ function fsInit() {
     return h.queryPermission({ mode: 'readwrite' }).then(function (p) {
       if (p === 'granted') return fsReadAndUse(h); FS.status = 'needperm';
     });
-  }).catch(function (e) { FS.err = String(e && e.message || e); }).then(function () { if (FS.status !== 'conflict') runRec(); render(); });
+  }).catch(function (e) { FS.err = String(e && e.message || e); }).then(function () { if (FS.status !== 'conflict') runRec(); render(); armFsGesture(); });
 }
 function fsGrant() {
   var h = FS.handle; if (!h) return fsPick();
@@ -333,6 +351,9 @@ function recoveryScreen(code, title, extra) {
 }
 function encEnable() {
   if (!ENCOK) { toast('هالمتصفح ما بيدعم التشفير'); return; }
+  encPrecheck(encForm);
+}
+function encForm() {
   openForm({ title: 'تفعيل تشفير كل البيانات', ok: 'شفّر بياناتي',
     fields: [
       { k: 'p1', label: 'عبارة التشفير (8 خانات على الأقل، جملة طويلة أحسن)', type: 'password', hint: 'مهم: العبارة ما بتنحفظ بأي مكان. إذا نسيتها وضاع مفتاح الاسترجاع، بياناتك ما بتنفتح أبدا ولا حدا بيقدر يساعدك، ولا حتى أنا.' },
@@ -420,6 +441,11 @@ var DKEY = 'hesabati-drive', DNAME = 'hesabati-data.json', DSCOPE = 'https://www
 var DST = (function () { try { return JSON.parse(localStorage.getItem(DKEY)) || {}; } catch (e) { return {}; } })();
 /* DST: { cid, on, fileId, mod, hash } kept outside the data file on purpose */
 var DR = { status: DST.cid && DST.on ? 'signedout' : (DST.cid ? 'off' : 'nocid'), last: '', err: '', token: '', exp: 0, ready: false, tc: null, busy: Promise.resolve(), again: false };
+(function () { /* setup link: ?cid=<client id>[&email=<gmail>] only prefills the Google settings (a client id is not secret) */
+  try { var q = new URLSearchParams(location.search), c = (q.get('cid') || '').trim();
+    if (/^[\w.-]+\.apps\.googleusercontent\.com$/.test(c) && !DST.cid) { DST.cid = c; var em = (q.get('email') || '').trim(); if (/^[^@\s]+@[^@\s]+$/.test(em)) DST.hint = em; DR.status = 'off'; try { localStorage.setItem(DKEY, JSON.stringify(DST)); } catch (e2) {} }
+  } catch (e) {}
+})();
 function dstSave() { try { localStorage.setItem(DKEY, JSON.stringify(DST)); } catch (e) {} }
 function dhash(d) { var s = stable(d), h = 5381; for (var i = 0; i < s.length; i++) h = ((h * 33) ^ s.charCodeAt(i)) >>> 0; return h + ':' + s.length; }
 function dIsEmpty(l) { return !l.tx.length && !l.jobs.length && !l.wexp.length && !(l.saves || []).length && !(l.rec || []).length && !(l.debts || []).length && !Object.keys(l.rates).length; }
@@ -504,7 +530,7 @@ function driveUpload(id) {
   return p.then(function (r) { return r.json(); }).then(function (j) { DST.fileId = j.id; DST.mod = j.modifiedTime; DST.hash = h; dstSave(); });
   });
 }
-function driveAdopt(d, f) { S = d; persistLocal(); DST.fileId = f.id; DST.mod = f.modifiedTime; DST.hash = dhash(d); dstSave(); runRec(); fsQueue(); render(); }
+function driveAdopt(d, f) { FS.note = true; S = d; persistLocal(); DST.fileId = f.id; DST.mod = f.modifiedTime; DST.hash = dhash(d); dstSave(); runRec(); fsQueue(); render(); }
 /* one reconcile pass: decides upload / adopt / ask. Never overwrites a different copy silently. */
 function driveReconcile() {
   return driveFind().then(function (f) {
@@ -526,7 +552,7 @@ function driveReconcile() {
         choiceBox('بياناتك بغوغل درايف غير بيانات هالجهاز',
           'بغوغل درايف: ' + countsLine(d) + '. بهالجهاز: ' + countsLine(S) + '. الأفضل تدمجهم. قبل أي اختيار بتنحفظ نسخة أمان من اللي رح ينشال (آخر نسختين بس، بالإعدادات).',
           [
-            { label: 'دمج الاثنين (مفضّل)', cls: 'primary', fn: function () { downloadSnapshot(d, 'drive-before-merge'); downloadSnapshot(S, 'device-before-merge'); var m = mergeData(d, S); S = m; persistLocal(); runRec(); fsQueue(); driveUpload(f.id).then(function () { driveSet('ok'); toast('تم الدمج والمزامنة'); render(); }, function (e) { driveFail(e); }); res(); } },
+            { label: 'دمج الاثنين (مفضّل)', cls: 'primary', fn: function () { downloadSnapshot(d, 'drive-before-merge'); downloadSnapshot(S, 'device-before-merge'); var m = mergeData(d, S); FS.note = true; S = m; persistLocal(); runRec(); fsQueue(); driveUpload(f.id).then(function () { driveSet('ok'); toast('تم الدمج والمزامنة'); render(); }, function (e) { driveFail(e); }); res(); } },
             { label: 'استخدم نسخة درايف', cls: '', fn: function () { downloadSnapshot(S, 'device-discarded'); driveAdopt(d, f); driveSet('ok'); res(); } },
             { label: 'استخدم نسخة الجهاز', cls: 'danger', fn: function () { downloadSnapshot(d, 'drive-discarded'); driveUpload(f.id).then(function () { driveSet('ok'); }, driveFail); res(); } },
             { label: 'قرر لاحقا (ما يتغير شي)', cls: 'ghost', fn: function () { DR.ready = false; driveSet('signedout', 'القرار معلّق. دوس زامن لما تصير جاهز.'); res(); } }
@@ -563,6 +589,7 @@ function driveInit() {
   if (!DST.cid || !DST.on) return;
   tokLoad(); if (DR.token) scheduleRefresh(); setTimeout(function () { driveSyncNow(false); }, 600);   /* silent re-sign-in; if the browser blocks the popup, the next click retries */
   document.addEventListener('visibilitychange', function () { if (!document.hidden && DR.ready) driveSyncNow(false); });
+  window.addEventListener('focus', function () { if (DR.ready) driveSyncNow(false); });
   window.addEventListener('online', function () { if (DR.ready) driveSyncNow(false); });
 }
 function driveSection() {
@@ -572,6 +599,7 @@ function driveSection() {
   if (onFile) h += '<div class="banner" style="margin-top:10px"><span>أنت فاتح التطبيق بالدبل كليك (file://) وغوغل ما بيسمح بتسجيل الدخول من هيك. شغّل التطبيق من العنوان المحلي <bdi>http://localhost:8765</bdi> (ملف التشغيل بالمجلد) أو من رابط https. الشرح بملف <b>إعداد_غوغل.txt</b>.</span></div>';
   h += '<div class="field"><label for="drvcid">Client ID (من Google Cloud)</label><input id="drvcid" dir="ltr" placeholder="xxxxxxxx.apps.googleusercontent.com" value="' + esc(DST.cid || '') + '"></div>';
   h += '<div class="field"><label for="drvhint">إيميل غوغل (اختياري، بيسرّع الدخول التلقائي)</label><input id="drvhint" dir="ltr" type="email" placeholder="you@gmail.com" value="' + esc(DST.hint || '') + '"></div>';
+  if (DST.cid && !onFile) h += '<div class="field"><label for="drvlink">رابط إعداد جهاز تاني (بيعبّي الـ Client ID لحاله، مو سر)</label><input id="drvlink" dir="ltr" readonly value="' + esc(location.origin + location.pathname + '?cid=' + DST.cid) + '" onclick="this.select()"></div>';
   h += '<div class="actions"><button class="btn sm" data-act="drvsavecid">احفظ</button>';
   if (DST.cid) h += '<button class="btn sm primary" data-act="drvconnect">' + (DST.on ? 'زامن هلق' : 'سجّل دخول بغوغل واتصل') + '</button>';
   if (DST.on) h += '<button class="btn sm danger" data-act="drvoff">افصل الاتصال</button>';
@@ -580,6 +608,69 @@ function driveSection() {
   h += '<div class="sub">الاتصال التلقائي: بعد ما توافق مرة، التطبيق بيحاول يرجع يتصل لحاله كل ما تفتحه وبيجدّد الإذن قبل ما ينتهي. بدون سيرفر، غوغل ما بتعطي إذن دائم، فإذا المتصفح منع النافذة التلقائية بيكفي تضغط أي مكان بالتطبيق مرة. الإذن المؤقت (ساعة) محفوظ بهالمتصفح.</div>';
   h += '<div class="sub">كل تغيير بيترفع تلقائيا بعد ثواني. إذا اختلفت نسختين (جهازين) بسألك قبل ما يتغير شي وبتنحفظ نسخة أمان (آخر نسختين بس). الـ Client ID محفوظ بهالجهاز بس، مو بملف البيانات.</div></div>';
   return h;
+}
+
+/* ---------- first run on a new device ---------- */
+var WKEY = 'hesabati-welcome';
+function welcomeNeeded() {
+  if (ENC.locked || ENC.on) return false;
+  try { if (localStorage.getItem(WKEY) || DST.on) return false; } catch (e) {}
+  return dIsEmpty(S);
+}
+function closeWelcome() { var w = document.getElementById('welcome'); if (w) w.remove(); try { localStorage.setItem(WKEY, '1'); } catch (e) {} render(); }
+function showWelcome() {
+  if (!welcomeNeeded() || document.getElementById('welcome')) return;
+  var w = document.createElement('div'); w.id = 'welcome';
+  w.innerHTML = '<div class="wbox"><h1>حساباتي<span class="spark"></span></h1><p class="sub">أهلا. هاد أول فتح على هالجهاز.</p>' +
+    '<div class="card"><h3>عندي حساباتي على جهاز تاني</h3><p class="sub">اربط حساب غوغل تبعك وبترجع بياناتك. إذا كانت مشفّرة بنسألك عن عبارة التشفير القديمة (ما تعمل تشفير جديد).</p>' +
+    '<div class="field"><label for="wcid">Client ID (نفسه تبع الجهاز التاني)</label><input id="wcid" dir="ltr" placeholder="xxxx.apps.googleusercontent.com" value="' + esc(DST.cid || '') + '"></div>' +
+    '<div class="field"><label for="whint">إيميل غوغل (اختياري)</label><input id="whint" dir="ltr" type="email" value="' + esc(DST.hint || '') + '"></div>' +
+    '<div class="actions"><button class="btn primary" id="wconnect">اتصل بغوغل واسترجع بياناتي</button><button class="btn" id="wimport">استورد ملف نسخة احتياطية</button></div><input type="file" id="wfile" accept=".json,application/json" hidden><div id="wmsg" class="sub" style="color:var(--amber)"></div></div>' +
+    '<div class="card"><h3>أنا جديد</h3><p class="sub">ابدأ بدون بيانات. بتقدر تفعّل غوغل والتشفير بعدين من الإعدادات.</p><div class="actions"><button class="btn" id="wnew">ابدأ جديد</button></div></div></div>';
+  document.body.appendChild(w);
+  var msg = function (t) { w.querySelector('#wmsg').textContent = t || ''; };
+  w.querySelector('#wnew').onclick = closeWelcome;
+  w.querySelector('#wconnect').onclick = function () {
+    var c = w.querySelector('#wcid').value.trim(), hn = w.querySelector('#whint').value.trim();
+    if (!/\.apps\.googleusercontent\.com$/.test(c)) { msg('الـ Client ID لازم ينتهي بـ apps.googleusercontent.com'); return; }
+    if (location.protocol === 'file:') { msg('غوغل ما بيشتغل من ملف مفتوح بالدبل كليك. افتح التطبيق من رابط https أو localhost.'); return; }
+    if (c !== DST.cid) { DST.cid = c; DST.on = false; DST.fileId = ''; DST.mod = ''; DST.hash = ''; tokClear(); }
+    DST.hint = hn; dstSave(); msg('عم أتصل…');
+    driveSyncNow(true).then(function () {
+      if (DR.status === 'ok' && DST.on) { closeWelcome(); toast('تم الاتصال'); }
+      else msg(DR.err || 'ما تم الاتصال. جرّب مرة تانية.');
+    });
+  };
+  w.querySelector('#wimport').onclick = function () { w.querySelector('#wfile').click(); };
+  w.querySelector('#wfile').onchange = function () {
+    var f = this.files[0]; if (!f) return; var rd = new FileReader();
+    rd.onload = function () {
+      var info = {};
+      decryptAny(rd.result, info).then(function (d) {
+        if (!d) { msg('الملف مو نسخة صالحة (أو العبارة غلط).'); return; }
+        var b = blank(); for (var k in b) if (!(k in d)) d[k] = b[k];
+        var go = (info.raw ? encAdopt(info.raw, info.wraps) : Promise.resolve()).then(function () { S = d; save(); closeWelcome(); toast('تم الاسترجاع'); });
+        return go;
+      });
+    }; rd.readAsText(f);
+  };
+}
+/* before enabling encryption: never overwrite an existing encrypted cloud copy by accident */
+function encPrecheck(next) {
+  var ask = function () {
+    choiceBox('قبل ما تشفّر: عندك حساباتي على جهاز تاني؟',
+      'التشفير الجديد بيعمل مفتاح وعبارة جديدة. إذا بياناتك أصلا مشفّرة بغوغل درايف من جهاز تاني، الأفضل ترجّعها أول وتستعمل نفس العبارة، مو تبدأ تشفير جديد.',
+      [{ label: 'اربط غوغل واسترجع أول', cls: 'primary', fn: function () { UI.view = 'set'; render(); toast('اكتب الـ Client ID ودوس اتصل'); } },
+       { label: 'لا، جهاز جديد، كمّل التشفير', cls: '', fn: next }, { label: 'إلغاء', cls: 'ghost', fn: function () {} }]);
+  };
+  if (!(DST.cid && DST.on)) { if (dIsEmpty(S)) ask(); else next(); return; }
+  driveToken(false).then(driveFind).then(function (f) {
+    if (!f) return next();
+    choiceBox('تحذير: في نسخة موجودة بغوغل درايف',
+      'لقيت ملف بياناتك بغوغل درايف. إذا فعّلت تشفير جديد هلق، النسخة المحفوظة رح تنستبدل ونسخ الأجهزة التانية ما رح تنفتح بعبارتها القديمة. الأفضل تزامن أول (بيسألك عن عبارتك القديمة إذا كانت مشفّرة وبيتبنّى مفتاحها).',
+      [{ label: 'زامن مع درايف أول (مفضّل)', cls: 'primary', fn: function () { driveSyncNow(true); } },
+       { label: 'كمّل وشفّر بمفتاح جديد (بيستبدل درايف)', cls: 'danger', fn: next }, { label: 'إلغاء', cls: 'ghost', fn: function () {} }]);
+  }).catch(function () { ask(); });
 }
 /* ---------- theme ---------- */
 var PRESETS = [['أخضر', '#5fd6b8', '#7da4ff'], ['بنفسجي', '#a58bff', '#ff8bd1'], ['أزرق', '#5aa9ff', '#5fe0d0'], ['برتقالي', '#ffa04d', '#ff6b8b'], ['وردي', '#ff7eb6', '#b48bff']];
@@ -1126,7 +1217,7 @@ function render() {
   var themeBtn = '<button class="ratepill" data-act="themetoggle" aria-label="تبديل الوضع الفاتح والداكن">' + (themeOf().mode === 'dark' ? '☀' : '🌙') + '</button>';
   var lockBtn = (lockInfo() || ENC.on) ? '<button class="ratepill" data-act="lockNow">🔒 قفل</button>' : '';
   var lb = S.settings.lastBackup, stale = !lb || (new Date(today()) - new Date(lb)) > 7 * 864e5;
-  var h = '<header class="top"><h1>حساباتي<span class="spark"></span></h1><div class="actions" style="margin:0">' + drivePill() + themeBtn + lockBtn + '<button class="ratepill' + (stale ? ' warn' : '') + '" data-act="export" title="' + (lb ? 'آخر نسخة ' + esc(lb) : 'ما أخدت نسخة لسا') + '">⬇ نسخة احتياطية' + (lb ? ' <small><bdi>' + esc(lb) + '</bdi></small>' : '') + '</button><button class="ratepill' + (ex ? '' : ' warn') + '" data-act="rate">' + (ex ? 'سعر اليوم: <b><bdi>' + fmt(r, 2) + '</bdi></b> ل.س' : 'اكتب سعر صرف اليوم' + (r ? ' (آخر سعر <bdi>' + fmt(r, 2) + '</bdi>)' : '')) + '</button></div></header>';
+  var h = '<header class="top"><h1>حساباتي<span class="spark"></span></h1><div class="actions" style="margin:0">' + fsPill() + drivePill() + themeBtn + lockBtn + '<button class="ratepill' + (stale ? ' warn' : '') + '" data-act="export" title="' + (lb ? 'آخر نسخة ' + esc(lb) : 'ما أخدت نسخة لسا') + '">⬇ نسخة احتياطية' + (lb ? ' <small><bdi>' + esc(lb) + '</bdi></small>' : '') + '</button><button class="ratepill' + (ex ? '' : ' warn') + '" data-act="rate">' + (ex ? 'سعر اليوم: <b><bdi>' + fmt(r, 2) + '</bdi></b> ل.س' : 'اكتب سعر صرف اليوم' + (r ? ' (آخر سعر <bdi>' + fmt(r, 2) + '</bdi>)' : '')) + '</button></div></header>';
   h += '<nav class="tabs">' + [['dash', 'الرئيسية'], ['tx', 'العمليات'], ['cal', 'التقويم'], ['work', 'شغلي'], ['save', 'المدخرات'], ['debts', 'الديون'], ['rep', 'التقارير'], ['set', 'الإعدادات']].map(function (t) { return '<button data-act="nav" data-v="' + t[0] + '" class="' + (UI.view === t[0] ? 'on' : '') + '">' + t[1] + '</button>'; }).join('') + '</nav>';
   if (!ex && UI.view !== 'set') h += '<div class="banner"><span>ما كتبت سعر الصرف لليوم. العمليات بين العملات بتنحسب على ' + (r ? 'آخر سعر (' + fmt(r, 2) + ')' : 'سعر غير موجود، فالتحويل مو ظاهر') + '.</span><button class="btn sm primary" data-act="rate">اكتب السعر</button></div>';
   if (FS.status === 'needperm') h += '<div class="banner"><span>المتصفح بدو إذنك من جديد ليكمل الحفظ بملف البيانات (' + esc(FS.name) + '). لحد ما تسمح، التغييرات بتنحفظ بالمتصفح بس. نصيحة: نزّل نسخة احتياطية أول، بعدين اسمح. إذا النسختين اختلفوا رح أسألك قبل ما أغيّر أي شي.</span><span class="actions" style="margin:0"><button class="btn sm" data-act="export">نزّل نسخة أول</button><button class="btn sm primary" data-act="fsgrant">اسمح بالوصول للملف</button></span></div>';
@@ -1345,7 +1436,7 @@ document.addEventListener('click', function (ev) {
   var r = fn({ id: el.getAttribute('data-id'), v: el.getAttribute('data-v') });
   if (!r) { save(); render(); }
 });
-window.__hesabati = { get: function () { return S; }, fs: FS };
-function bootApp() { ENC.booted = true; applyTheme(); runRec(); render(); fsInit(); driveInit(); showLock(); }
+window.__hesabati = { get: function () { return S; }, fs: FS, dhash: dhash, dst: DST };
+function bootApp() { ENC.booted = true; applyTheme(); runRec(); render(); fsInit(); driveInit(); showLock(); showWelcome(); }
 if (ENC.locked) { applyTheme(); showEncLock(); } else bootApp();
 })();
