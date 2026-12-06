@@ -1,6 +1,6 @@
 (function () {
 'use strict';
-var KEY = 'hesabati-v1', APP_V = 12, APP_DATE = '2026-12-07';
+var KEY = 'hesabati-v1', APP_V = 13, APP_DATE = '2026-12-07';
 var MONTHS = ['كانون الثاني','شباط','آذار','نيسان','أيار','حزيران','تموز','آب','أيلول','تشرين الأول','تشرين الثاني','كانون الأول'];
 var WEEK = ['سبت','أحد','اثنين','ثلاثاء','أربعاء','خميس','جمعة'];
 var SOURCES = ['راتب الشغل','فريلانس','أخرى'];
@@ -896,8 +896,8 @@ function rateChart() {
 function viewDash() {
   var b = balance(), mt = monthTx(UI.y, UI.m), inn = sumTx(mt, 'in'), out = sumTx(mt, 'out');
   var h = monthBar();
-  h += '<div class="hero"><div class="lab">الرصيد الحالي (كل عملة لحالها)</div><div class="dual"><div><span>رصيد الدولار</span><div class="big">' + usd(b.rawU) + '</div></div><div><span>رصيد الليرة</span><div class="big">' + syp(b.rawS) + '</div></div></div>' +
-    '<div class="row"><div><span>المجموع بالدولار (محوّل، تقريبي)</span><b>' + usd(b.usd) + '</b></div><div><span>المجموع بالليرة (محوّل، تقريبي)</span><b>' + syp(b.syp) + '</b></div></div><div class="hint" style="margin-top:8px;color:rgba(255,255,255,.7)">الأرصدة الأصلية ما بتتأثر بسعر الصرف. المجموع المحوّل بيستعمل سعر كل يوم لحاله.</div></div>';
+  h += '<div class="hero"><div class="lab">الرصيد الحالي</div><div class="big">' + usd(b.usd) + '</div><div class="big2">' + syp(b.syp) + '</div>' +
+    '<div class="row"><div><span>بعملته الأصلية: دولار</span><b>' + usd(b.rawU) + '</b></div><div><span>بعملته الأصلية: ليرة</span><b>' + syp(b.rawS) + '</b></div></div></div>';
   h += '<div class="grid2"><div class="card stat in"><div class="lab">دخل ' + MONTHS[UI.m] + '</div><div class="v">' + usd(inn.usd) + '</div><div class="v2">' + syp(inn.syp) + '</div></div>' +
     '<div class="card stat out"><div class="lab">مصروف ' + MONTHS[UI.m] + '</div><div class="v">' + usd(out.usd) + '</div><div class="v2">' + syp(out.syp) + '</div></div></div>';
   h += '<div class="actions"><button class="btn primary" data-act="addin">+ دخل</button><button class="btn" data-act="addout">+ مصروف</button><button class="btn ghost" data-act="rate">سعر صرف اليوم</button></div>';
