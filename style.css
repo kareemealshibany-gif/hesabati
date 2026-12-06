@@ -142,3 +142,8 @@ html[data-theme=light] .hero .row{border-top-color:rgba(255,255,255,.3)}
 .wbox h1{font-weight:500;font-size:34px;margin:10px 0 4px}
 .wbox h3{margin:0 0 6px}
 @media print{#welcome{display:none !important}}
+.diag{margin-top:10px;border:1px solid var(--line);border-radius:12px;padding:10px;font-size:13px}
+.drow{display:flex;justify-content:space-between;gap:10px;padding:3px 0;border-bottom:1px solid var(--line)}
+.drow span{color:var(--ink2)}
+.drow b{font-weight:500;text-align:end;word-break:break-all}
+.dlog{margin-top:8px;font-family:monospace;font-size:11px;color:var(--ink3);max-height:140px;overflow:auto;word-break:break-all}

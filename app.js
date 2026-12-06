@@ -1,6 +1,6 @@
 (function () {
 'use strict';
-var KEY = 'hesabati-v1', APP_V = 15, APP_DATE = '2026-12-07';
+var KEY = 'hesabati-v1', APP_V = 16, APP_DATE = '2026-12-07';
 var MONTHS = ['كانون الثاني','شباط','آذار','نيسان','أيار','حزيران','تموز','آب','أيلول','تشرين الأول','تشرين الثاني','كانون الأول'];
 var WEEK = ['سبت','أحد','اثنين','ثلاثاء','أربعاء','خميس','جمعة'];
 var SOURCES = ['راتب الشغل','فريلانس','أخرى'];
@@ -440,12 +440,38 @@ function encSection() {
 var DKEY = 'hesabati-drive', DNAME = 'hesabati-data.json', DSCOPE = 'https://www.googleapis.com/auth/drive.appdata';
 var DST = (function () { try { return JSON.parse(localStorage.getItem(DKEY)) || {}; } catch (e) { return {}; } })();
 /* DST: { cid, on, fileId, mod, hash } kept outside the data file on purpose */
-var DR = { status: DST.cid && DST.on ? 'signedout' : (DST.cid ? 'off' : 'nocid'), last: '', err: '', token: '', exp: 0, ready: false, tc: null, busy: Promise.resolve(), again: false };
+var DR = { status: DST.cid && DST.on ? 'signedout' : (DST.cid ? 'off' : 'nocid'), last: '', err: '', token: '', exp: 0, ready: false, tc: null, busy: Promise.resolve(), again: false, log: [], remote: null, lastErr: '', email: '' };
 (function () { /* setup link: ?cid=<client id>[&email=<gmail>] only prefills the Google settings (a client id is not secret) */
   try { var q = new URLSearchParams(location.search), c = (q.get('cid') || '').trim();
     if (/^[\w.-]+\.apps\.googleusercontent\.com$/.test(c) && !DST.cid) { DST.cid = c; var em = (q.get('email') || '').trim(); if (/^[^@\s]+@[^@\s]+$/.test(em)) DST.hint = em; DR.status = 'off'; try { localStorage.setItem(DKEY, JSON.stringify(DST)); } catch (e2) {} }
   } catch (e) {}
 })();
+function dlog(m) { DR.log.push(new Date().toTimeString().slice(0, 8) + ' ' + m); if (DR.log.length > 14) DR.log.shift(); var e = document.getElementById('drvdiag'); if (e) e.innerHTML = diagHtml(); }
+function inAppBrowser() { var ua = navigator.userAgent || ''; return /FBAN|FBAV|Instagram|Line\/|MicroMessenger|Snapchat|TikTok|Telegram|WhatsApp|; wv\)/i.test(ua) || (/(iPhone|iPad|iPod)/.test(ua) && /AppleWebKit/.test(ua) && !/Safari\//.test(ua)); }
+function diagHtml() {
+  var r = DR.remote, row = function (k, v, bad) { return '<div class="drow"><span>' + k + '</span><b' + (bad ? ' style="color:var(--amber)"' : '') + '><bdi>' + esc(v) + '</bdi></b></div>'; };
+  var tokOk = DR.token && Date.now() < DR.exp;
+  return row('العنوان', location.origin, location.protocol === 'file:') +
+    row('Client ID', DST.cid ? DST.cid.slice(0, 10) + '…' + DST.cid.slice(-26, -20) : 'فاضي', !DST.cid) +
+    (inAppBrowser() ? row('المتصفح', 'داخل تطبيق (غوغل بتمنع الدخول من هون): افتح الرابط بـ Chrome أو Safari', true) : row('المتصفح', 'عادي')) +
+    row('غوغل', tokOk ? 'متصل (الإذن ساري لحد ' + new Date(DR.exp).toTimeString().slice(0, 5) + ')' : (DST.on ? 'موافق سابقا، بدو إذن جديد' : 'ما اتصلت'), !tokOk) +
+    row('إيميل الحساب', DR.email || 'غير معروف (اضغط افحص)') +
+    row('ملف السحابة', r ? (r.found ? 'موجود، آخر تعديل ' + r.mod : 'ما لقيت ملف بمجلد التطبيق') : 'لسا ما فحصت', r && !r.found) +
+    row('الملف مشفّر؟', r && r.found ? (r.enc ? 'نعم' : 'لا (غير مشفّر)') : '-', r && r.found && !r.enc && ENC.on) +
+    row('هالجهاز مشفّر؟', ENC.on ? 'نعم' : 'لا') +
+    row('آخر خطأ', DR.lastErr || DR.err || 'ما في') +
+    '<div class="dlog" dir="ltr">' + DR.log.map(esc).join('<br>') + '</div>';
+}
+function driveDiagRun() {
+  if (!DST.cid) { toast('اكتب الـ Client ID أول'); return; }
+  dlog('diagnostic start'); var e = document.getElementById('drvdiag'); if (e) e.innerHTML = diagHtml();
+  driveToken(true).then(function () {
+    return dfetch('https://www.googleapis.com/drive/v3/about?fields=user(emailAddress)').then(function (r) { return r.json(); }).then(function (j) { DR.email = (j.user && j.user.emailAddress) || ''; dlog('account ' + (DR.email || 'unknown')); }, function (er) { dlog('about failed ' + String(er.message).slice(0, 80)); });
+  }).then(function () { return driveFind(); }).then(function (f) {
+    if (!f) { DR.remote = { found: false }; return; }
+    return driveDownload(f.id).then(function (txt) { DR.remote = { found: true, id: f.id, mod: f.modifiedTime, enc: isEnv(txt) }; dlog('cloud file ' + (DR.remote.enc ? 'encrypted' : 'PLAIN') + ', ' + txt.length + ' bytes'); });
+  }).catch(function (er) { DR.lastErr = String(er && er.message || er); dlog('diag error ' + DR.lastErr.slice(0, 120)); }).then(function () { var e2 = document.getElementById('drvdiag'); if (e2) e2.innerHTML = diagHtml(); });
+}
 function dstSave() { try { localStorage.setItem(DKEY, JSON.stringify(DST)); } catch (e) {} }
 function dhash(d) { var s = stable(d), h = 5381; for (var i = 0; i < s.length; i++) h = ((h * 33) ^ s.charCodeAt(i)) >>> 0; return h + ':' + s.length; }
 function dIsEmpty(l) { return !l.tx.length && !l.jobs.length && !l.wexp.length && !(l.saves || []).length && !(l.rec || []).length && !(l.debts || []).length && !Object.keys(l.rates).length; }
@@ -493,10 +519,10 @@ function driveToken(interactive) {
       DR.tc = google.accounts.oauth2.initTokenClient({
         client_id: DST.cid, scope: DSCOPE,
         callback: function (r) {
-          if (r && r.access_token) { DR.token = r.access_token; DR.exp = Date.now() + (r.expires_in || 3600) * 1000; DST.on = true; dstSave(); tokSave(); scheduleRefresh(); res(DR.token); }
-          else rej(new Error((r && (r.error_description || r.error)) || 'denied'));
+          if (r && r.access_token) { dlog('token ok'); DR.token = r.access_token; DR.exp = Date.now() + (r.expires_in || 3600) * 1000; DST.on = true; dstSave(); tokSave(); scheduleRefresh(); res(DR.token); }
+          else { dlog('token error ' + ((r && (r.error_description || r.error)) || 'denied')); rej(new Error((r && (r.error_description || r.error)) || 'denied')); }
         },
-        error_callback: function (e) { rej(new Error((e && e.type) || 'popup')); }
+        error_callback: function (e) { dlog('popup error ' + ((e && e.type) || '?')); rej(new Error((e && e.type) || 'popup')); }
       });
       DR.tc.requestAccessToken(DST.hint ? { prompt: DST.on ? '' : 'consent', login_hint: DST.hint } : { prompt: DST.on ? '' : 'consent' });
     });
@@ -514,7 +540,7 @@ function dfetch(url, opt, retried) {
   });
 }
 function driveFind() {
-  return dfetch('https://www.googleapis.com/drive/v3/files?spaces=appDataFolder&q=' + encodeURIComponent("name='" + DNAME + "'") + '&fields=files(id,modifiedTime)&pageSize=1').then(function (r) { return r.json(); }).then(function (j) { return (j.files || [])[0] || null; });
+  return dfetch('https://www.googleapis.com/drive/v3/files?spaces=appDataFolder&q=' + encodeURIComponent("name='" + DNAME + "'") + '&fields=files(id,modifiedTime)&pageSize=1').then(function (r) { return r.json(); }).then(function (j) { var f = (j.files || [])[0] || null; dlog(f ? 'file found ' + f.id + ' ' + f.modifiedTime : 'no file in appDataFolder'); return f; });
 }
 function driveDownload(id) { return dfetch('https://www.googleapis.com/drive/v3/files/' + id + '?alt=media').then(function (r) { return r.text(); }); }
 function driveUpload(id) {
@@ -527,18 +553,18 @@ function driveUpload(id) {
     var multi = '--' + bd + '\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n' + JSON.stringify({ name: DNAME, parents: ['appDataFolder'] }) + '\r\n--' + bd + '\r\nContent-Type: application/json\r\n\r\n' + body + '\r\n--' + bd + '--';
     p = dfetch('https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&fields=id,modifiedTime', { method: 'POST', headers: { 'Content-Type': 'multipart/related; boundary=' + bd }, body: multi });
   }
-  return p.then(function (r) { return r.json(); }).then(function (j) { DST.fileId = j.id; DST.mod = j.modifiedTime; DST.hash = h; dstSave(); });
+  return p.then(function (r) { return r.json(); }).then(function (j) { DST.fileId = j.id; DST.mod = j.modifiedTime; DST.hash = h; DST.enc = !!(ENC.on && ENC.key); dstSave(); dlog('uploaded ' + (DST.enc ? 'encrypted' : 'plain')); });
   });
 }
-function driveAdopt(d, f) { FS.note = true; S = d; persistLocal(); DST.fileId = f.id; DST.mod = f.modifiedTime; DST.hash = dhash(d); dstSave(); runRec(); fsQueue(); render(); }
+function driveAdopt(d, f) { if (ENC.on) setTimeout(function () { driveSyncNow(false); }, 800); FS.note = true; S = d; persistLocal(); DST.fileId = f.id; DST.mod = f.modifiedTime; DST.hash = dhash(d); dstSave(); runRec(); fsQueue(); render(); }
 /* one reconcile pass: decides upload / adopt / ask. Never overwrites a different copy silently. */
 function driveReconcile() {
   return driveFind().then(function (f) {
-    if (!f) return driveUpload(null);
+    if (!f) { DR.remote = { found: false }; return driveUpload(null); }
     var lh = dhash(S);
     if (f.modifiedTime === DST.mod && f.id === DST.fileId) { return lh !== DST.hash ? driveUpload(f.id) : null; }
     return driveDownload(f.id).then(function (txt) {
-      var info = {};
+      var info = {}; DST.enc = isEnv(txt); DR.remote = { found: true, id: f.id, mod: f.modifiedTime, enc: DST.enc }; dlog('remote file ' + (DST.enc ? 'encrypted' : 'plain'));
       return decryptAny(txt, info).then(function (d) {
       if (!d) throw new Error(info.cancel ? 'ملف درايف مشفّر ولازم عبارة التشفير لفتحه' : 'ملف غوغل درايف مو بصيغة التطبيق أو العبارة غلط');
       return ((info.raw && (!ENC.on || !sameRaw(ENC.raw, info.raw))) ? encAdopt(info.raw, info.wraps) : Promise.resolve()).then(function () {
@@ -564,7 +590,7 @@ function driveReconcile() {
   });
 }
 function driveFail(e) {
-  var m = String(e && e.message || e);
+  var m = String(e && e.message || e); DR.lastErr = m; dlog('FAIL ' + m.slice(0, 140));
   if (/origin/.test(m)) driveSet('error', 'غوغل ما بيشتغل من ملف مفتوح بالدبل كليك. شغّل التطبيق من العنوان المحلي أو من رابط https (شوف الشرح).');
   else if (/offline|Failed to fetch|NetworkError/i.test(m)) driveSet('offline', 'التغييرات محفوظة هون وبتنرفع لما يرجع الإنترنت.');
   else if (/popup|denied|access_denied|immediate|interaction|user_logged_out/i.test(m)) { driveSet('signedout', 'المتصفح منع الاتصال التلقائي. اضغط أي مكان بالتطبيق أو دوس زر الاتصال.'); armGesture(); }
@@ -575,7 +601,7 @@ function driveSyncNow(interactive) {
   DR.busy = DR.busy.then(function () {
     if (DR.status === 'conflict') return;
     driveSet(interactive ? 'connecting' : 'syncing');
-    return driveToken(!!interactive).then(function () { driveSet('syncing'); DR.ready = true; return driveReconcile(); }).then(function () { if (DR.status !== 'conflict' && DR.status !== 'error') driveSet(DR.ready ? 'ok' : 'signedout'); }).catch(driveFail);
+    return driveToken(!!interactive).then(function () { driveSet('syncing'); DR.ready = true; return driveReconcile(); }).then(function () { if (ENC.on && ENC.key && DST.fileId && DST.enc !== true && DR.status !== 'conflict') { dlog('cloud copy not encrypted: re-uploading encrypted'); return driveUpload(DST.fileId); } }).then(function () { if (DR.status !== 'conflict' && DR.status !== 'error') driveSet(DR.ready ? 'ok' : 'signedout'); }).catch(driveFail);
   });
   return DR.busy;
 }
@@ -605,6 +631,7 @@ function driveSection() {
   if (DST.on) h += '<button class="btn sm danger" data-act="drvoff">افصل الاتصال</button>';
   h += '</div>';
   if (DST.cid) h += '<div class="sub">الحالة: <b id="drvstat">' + esc(DLABEL[DR.status] || '') + (DR.last && DR.status === 'ok' ? ' · آخر مزامنة <bdi>' + DR.last + '</bdi>' : '') + (DR.err ? '<br><small>' + esc(DR.err) + '</small>' : '') + '</b></div>';
+  if (DST.cid) h += '<div class="actions"><button class="btn sm" data-act="drvdiag">افحص الاتصال</button></div><div class="diag" id="drvdiag">' + diagHtml() + '</div>';
   h += '<div class="sub">الاتصال التلقائي: بعد ما توافق مرة، التطبيق بيحاول يرجع يتصل لحاله كل ما تفتحه وبيجدّد الإذن قبل ما ينتهي. بدون سيرفر، غوغل ما بتعطي إذن دائم، فإذا المتصفح منع النافذة التلقائية بيكفي تضغط أي مكان بالتطبيق مرة. الإذن المؤقت (ساعة) محفوظ بهالمتصفح.</div>';
   h += '<div class="sub">كل تغيير بيترفع تلقائيا بعد ثواني. إذا اختلفت نسختين (جهازين) بسألك قبل ما يتغير شي وبتنحفظ نسخة أمان (آخر نسختين بس). الـ Client ID محفوظ بهالجهاز بس، مو بملف البيانات.</div></div>';
   return h;
@@ -621,7 +648,7 @@ function closeWelcome() { var w = document.getElementById('welcome'); if (w) w.r
 function showWelcome() {
   if (!welcomeNeeded() || document.getElementById('welcome')) return;
   var w = document.createElement('div'); w.id = 'welcome';
-  w.innerHTML = '<div class="wbox"><h1>حساباتي<span class="spark"></span></h1><p class="sub">أهلا. هاد أول فتح على هالجهاز.</p>' +
+  w.innerHTML = '<div class="wbox"><h1>حساباتي<span class="spark"></span></h1><p class="sub">أهلا. هاد أول فتح على هالجهاز.</p>' + (inAppBrowser() ? '<div class="banner"><span>شكلك فاتح الرابط من داخل تطبيق (تيليغرام/واتساب/…). غوغل بتمنع تسجيل الدخول من هيك. دوس على ⋯ واختار "افتح بالمتصفح" (Chrome أو Safari).</span></div>' : '') + +
     '<div class="card"><h3>عندي حساباتي على جهاز تاني</h3><p class="sub">اربط حساب غوغل تبعك وبترجع بياناتك. إذا كانت مشفّرة بنسألك عن عبارة التشفير القديمة (ما تعمل تشفير جديد).</p>' +
     '<div class="field"><label for="wcid">Client ID (نفسه تبع الجهاز التاني)</label><input id="wcid" dir="ltr" placeholder="xxxx.apps.googleusercontent.com" value="' + esc(DST.cid || '') + '"></div>' +
     '<div class="field"><label for="whint">إيميل غوغل (اختياري)</label><input id="whint" dir="ltr" type="email" value="' + esc(DST.hint || '') + '"></div>' +
@@ -1426,6 +1453,7 @@ var A = {
   drvsavecid: function () { var v = (document.getElementById('drvcid').value || '').trim(); if (v && !/\.apps\.googleusercontent\.com$/.test(v)) { toast('الـ Client ID لازم ينتهي بـ apps.googleusercontent.com'); return 1; } if (v !== DST.cid) { DST.cid = v; DST.on = false; DST.fileId = ''; DST.mod = ''; DST.hash = ''; tokClear(); DR.ready = false; dstSave(); DR.status = v ? 'off' : 'nocid'; } var hv = ((document.getElementById('drvhint') || {}).value || '').trim(); DST.hint = hv; dstSave(); toast('انحفظ'); return; },
   drvconnect: function () { var v = (document.getElementById('drvcid') || {}).value; if (v && v.trim() !== DST.cid) { A.drvsavecid(); } driveSyncNow(true); return 1; },
   drvpill: function () { if (DR.status === 'conflict') { toast('في قرار معلّق، دوس زامن من الإعدادات'); } DR.status = DR.status === 'conflict' ? 'ok' : DR.status; driveSyncNow(true); return 1; },
+  drvdiag: function () { driveDiagRun(); return 1; },
   drvoff: function () { DST.on = false; DR.ready = false; tokClear(); clearTimeout(drvRefT); dstSave(); driveSet('off'); render(); return 1; },
   fsgrant: function () { fsGrant(); return 1; },
   wipe: function () { confirmBox('متأكد بدك تمسح كل البيانات؟', function () { S = blank(); save(); render(); }); return 1; }
