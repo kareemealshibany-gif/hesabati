@@ -1,6 +1,6 @@
 (function () {
 'use strict';
-var KEY = 'hesabati-v1', APP_V = 16, APP_DATE = '2026-12-07';
+var KEY = 'hesabati-v1', APP_V = 18, APP_DATE = '2026-12-07';
 var MONTHS = ['كانون الثاني','شباط','آذار','نيسان','أيار','حزيران','تموز','آب','أيلول','تشرين الأول','تشرين الثاني','كانون الأول'];
 var WEEK = ['سبت','أحد','اثنين','ثلاثاء','أربعاء','خميس','جمعة'];
 var SOURCES = ['راتب الشغل','فريلانس','أخرى'];
@@ -1016,12 +1016,13 @@ function viewDash() {
   var h = monthBar();
   h += '<div class="hero"><div class="lab">الرصيد الحالي</div><div class="big">' + usd(b.usd) + '</div><div class="big2">' + syp(b.syp) + '</div>' +
     '<div class="row"><div><span>بعملته الأصلية: دولار</span><b>' + usd(b.rawU) + '</b></div><div><span>بعملته الأصلية: ليرة</span><b>' + syp(b.rawS) + '</b></div></div></div>';
+  h += '<div class="quick"><button class="btn primary" data-act="addin">+ دخل</button><button class="btn" data-act="addout">+ مصروف</button><button class="btn ghost" data-act="rate">سعر صرف اليوم</button></div>';
   h += '<div class="grid2"><div class="card stat in"><div class="lab">دخل ' + MONTHS[UI.m] + '</div><div class="v">' + usd(inn.usd) + '</div><div class="v2">' + syp(inn.syp) + '</div></div>' +
     '<div class="card stat out"><div class="lab">مصروف ' + MONTHS[UI.m] + '</div><div class="v">' + usd(out.usd) + '</div><div class="v2">' + syp(out.syp) + '</div></div></div>';
-  h += '<div class="actions"><button class="btn primary" data-act="addin">+ دخل</button><button class="btn" data-act="addout">+ مصروف</button><button class="btn ghost" data-act="rate">سعر صرف اليوم</button></div>';
-  h += owedCard();
-  h += saveCard();
-  h += debtCard();
+  var rec = S.tx.slice().sort(function (a, c) { return c.date.localeCompare(a.date); }).slice(0, 6);
+  h += '<h2 class="h">آخر العمليات</h2><div class="card">' + (rec.length ? rec.map(function (t) { return txRow(t, false); }).join('') : '<div class="sub">ما في عمليات لسا. دوس + دخل أو + مصروف.</div>') + '</div>';
+  h += owedCard() + saveCard() + debtCard();
+  h += '<details class="fold" data-g="dashmore"' + (UI.openG && UI.openG.dashmore ? ' open' : '') + '><summary>رسوم وتفاصيل أكثر<small>آخر 6 شهور، سعر الصرف، التصنيفات</small></summary>\n'; 
   var months = [];
   for (var i = 5; i >= 0; i--) { var d = new Date(UI.y, UI.m - i, 1), l = monthTx(d.getFullYear(), d.getMonth()); months.push({ l: MONTHS[d.getMonth()], i: sumTx(l, 'in').usd, o: sumTx(l, 'out').usd }); }
   h += '<h2 class="h">آخر 6 شهور (بالدولار)</h2><div class="card">' + barChart(months) + '<div class="legend" style="margin:8px 0 0"><span><em class="in" style="display:inline-block;width:9px;height:9px;border-radius:50%"></em> دخل</span><span><em class="out" style="display:inline-block;width:9px;height:9px;border-radius:50%"></em> مصروف</span></div></div>';
@@ -1033,8 +1034,7 @@ function viewDash() {
     ck.forEach(function (c) { h += '<div class="catrow"><div class="top"><span>' + esc(c) + '</span><span>' + usd(cats[c]) + '</span></div><div class="bar"><span style="width:' + (out.usd ? cats[c] / out.usd * 100 : 0) + '%;background:linear-gradient(90deg,#ff7a8a,#ffc46b)"></span></div></div>'; });
     h += '</div>';
   }
-  var rec = S.tx.slice().sort(function (a, c) { return c.date.localeCompare(a.date); }).slice(0, 6);
-  h += '<h2 class="h">آخر العمليات</h2><div class="card">' + (rec.length ? rec.map(function (t) { return txRow(t, false); }).join('') : '<div class="sub">ما في عمليات لسا. دوس + دخل أو + مصروف.</div>') + '</div>';
+  h += '</details>';
   return h;
 }
 function fActive() { var f = UI.f; return !!(f.q || f.cat || f.cur || f.from || f.to || f.tag); }
@@ -1207,34 +1207,64 @@ function ccPrompt() {
 }
 function viewSettings() {
   var drvHtml = driveSection();
-  var h = '<h2 class="h">مكان حفظ البيانات</h2><div class="card">';
+  var h = '\u0001data\u0001<h2 class="h">مكان حفظ البيانات</h2><div class="card">';
   if (!FS.supported) h += '<div class="sub">هالمتصفح ما بيدعم الحفظ بملف من اختيارك (بيشتغل بـ Chrome و Edge). بياناتك محفوظة بالمتصفح بس، فاستعمل النسخة الاحتياطية تحت بشكل دوري، أو افتح التطبيق بـ Chrome أو Edge.</div>';
   else if (FS.status === 'ok') h += '<div class="sub">كل تغيير بينكتب تلقائيا بالملف: <b><bdi>' + esc(FS.name) + '</bdi></b>' + (FS.last ? ' · آخر حفظ <bdi id="fslast">' + FS.last + '</bdi>' : '') + '</div><div class="actions"><button class="btn sm" data-act="fspick">غيّر الملف</button></div>';
   else if (FS.status === 'needperm') h += '<div class="sub">الملف المختار: <bdi>' + esc(FS.name) + '</bdi>. المتصفح بدو إذنك من جديد.</div><div class="actions"><button class="btn sm primary" data-act="fsgrant">اسمح بالوصول للملف</button><button class="btn sm" data-act="fspick">اختار ملف تاني</button></div>';
   else h += '<div class="sub">اختار مرة وحدة وين تنحفظ البيانات (ملف JSON بمكان من اختيارك على اللابتوب). بعدها بتنحفظ لحالها مع كل تغيير. بالمرة الجاية ممكن المتصفح يسألك تسمح بالوصول للملف.</div><div class="actions"><button class="btn sm primary" data-act="fspick">اختار مكان الحفظ</button></div>';
   h += '</div>';
-  h += drvHtml + safeSection();
+  h += '\u0001google\u0001' + drvHtml + '\u0001data\u0001' + safeSection();
   var th = themeOf();
-  h += '<h2 class="h">المظهر والألوان</h2><div class="card"><div class="chips"><button data-act="themetoggle" class="' + (th.mode === 'dark' ? 'on' : '') + '">داكن</button><button data-act="themetoggle" class="' + (th.mode === 'light' ? 'on' : '') + '">فاتح</button></div>' +
+  h += '\u0001look\u0001<h2 class="h">المظهر والألوان</h2><div class="card"><div class="chips"><button data-act="themetoggle" class="' + (th.mode === 'dark' ? 'on' : '') + '">داكن</button><button data-act="themetoggle" class="' + (th.mode === 'light' ? 'on' : '') + '">فاتح</button></div>' +
     '<div class="grid2" style="margin-bottom:0"><div class="field"><label for="ca1">لون التمييز الأساسي</label><input id="ca1" type="color" value="' + th.a1 + '" style="padding:2px;height:44px"></div><div class="field"><label for="ca2">لون التمييز الثاني (تدرّج)</label><input id="ca2" type="color" value="' + th.a2 + '" style="padding:2px;height:44px"></div></div>' +
     '<div class="sub">ألوان جاهزة:</div><div class="actions">' + PRESETS.map(function (p, i) { return '<button class="btn sm" data-act="preset" data-v="' + i + '"><span class="sw" style="background:linear-gradient(135deg,' + p[1] + ',' + p[2] + ')"></span> ' + p[0] + '</button>'; }).join('') + '<button class="btn sm ghost" data-act="themereset">رجوع للأصلي</button></div><div class="sub">ألوان الدخل (أخضر) والمصروف (أحمر) ثابتة عشان تضل واضحة.</div></div>';
-  h += '<h2 class="h">سلة المحذوفات</h2><div class="card">' + (S.trash.length ? '<div class="sub">كل شي بتحذفه بينحط هون وبتقدر ترجّعه. ما بينمسح لحاله. <bdi>' + S.trash.length + '</bdi> عنصر.</div>' + S.trash.slice().reverse().map(function (t) { return '<div class="tx"><div class="main"><div class="t">' + esc(t.label) + '</div><div class="sub">' + esc(t.kind) + ' · حُذف <bdi>' + esc(t.at) + '</bdi></div></div><button class="btn sm primary" data-act="trestore" data-id="' + t.id + '">استرجاع</button><button class="btn sm ghost danger" data-act="tpurge" data-id="' + t.id + '">حذف نهائي</button></div>'; }).join('') + '<div class="actions"><button class="btn sm danger" data-act="tempty">إفراغ السلة</button></div>' : '<div class="sub">السلة فاضية. اللي بتحذفه بيجي هون وبتقدر ترجّعه.</div>') + '</div>';
-  h += '<h2 class="h">عن التطبيق</h2><div class="card"><div class="sub">رقم النسخة: <b><bdi>v' + APP_V + '</bdi></b> · <bdi>' + APP_DATE + '</bdi> · ملف الصفحة: <bdi>' + (window.INDEX_V ? 'v' + window.INDEX_V : 'غير محدد') + '</bdi>' + (window.INDEX_V && window.INDEX_V !== APP_V ? ' <b style="color:var(--amber)">(مو متطابق: حدّث الصفحة بـ Ctrl+F5)</b>' : '') + '</div></div>';
-  h += encSection();
-  if (!ENC.on) h += '<h2 class="h">قفل التطبيق</h2><div class="card"><div class="sub">' + (lockInfo() ? 'القفل شغّال. بيطلب الرمز كل ما تفتح التطبيق.' : 'رمز بيطلبه التطبيق عند الفتح.') + ' <b>هو قفل محلي بس:</b> بيخبّي الشاشة وما بيشفّر ملف البيانات، فأي حدا بيفتح ملفات اللابتوب بيقدر يقرأه. عند التفعيل بتاخد كود استرجاع تكتبه، وبياناتك ما بتنحذف أبدا بسبب القفل.</div><div class="actions">' + (lockInfo() ? '<button class="btn sm" data-act="lockNow">قفل هلق</button><button class="btn sm danger" data-act="lockOff">إزالة القفل</button>' : '<button class="btn sm primary" data-act="lockOn">تفعيل القفل</button>') + '</div></div>';
-  h += '<h2 class="h">ربط التطبيق مع Claude Code</h2><div class="card"><div class="sub">ما في ربط مباشر. Claude Code بيشتغل على لابتوبك وبيقرأ ملف البيانات والتطبيق نفسه، وبتقدر تطلب منه يعدّل أو يضيف ميزات. هيك بيشتغل الربط: الملف هو نقطة الاتصال.</div>' +
+  h += '\u0001data\u0001<h2 class="h">سلة المحذوفات</h2><div class="card">' + (S.trash.length ? '<div class="sub">كل شي بتحذفه بينحط هون وبتقدر ترجّعه. ما بينمسح لحاله. <bdi>' + S.trash.length + '</bdi> عنصر.</div>' + S.trash.slice().reverse().map(function (t) { return '<div class="tx"><div class="main"><div class="t">' + esc(t.label) + '</div><div class="sub">' + esc(t.kind) + ' · حُذف <bdi>' + esc(t.at) + '</bdi></div></div><button class="btn sm primary" data-act="trestore" data-id="' + t.id + '">استرجاع</button><button class="btn sm ghost danger" data-act="tpurge" data-id="' + t.id + '">حذف نهائي</button></div>'; }).join('') + '<div class="actions"><button class="btn sm danger" data-act="tempty">إفراغ السلة</button></div>' : '<div class="sub">السلة فاضية. اللي بتحذفه بيجي هون وبتقدر ترجّعه.</div>') + '</div>';
+  h += '\u0001adv\u0001<h2 class="h">عن التطبيق</h2><div class="card"><div class="sub">رقم النسخة: <b><bdi>v' + APP_V + '</bdi></b> · <bdi>' + APP_DATE + '</bdi> · ملف الصفحة: <bdi>' + (window.INDEX_V ? 'v' + window.INDEX_V : 'غير محدد') + '</bdi>' + (window.INDEX_V && window.INDEX_V !== APP_V ? ' <b style="color:var(--amber)">(مو متطابق: حدّث الصفحة بـ Ctrl+F5)</b>' : '') + '</div></div>';
+  h += '\u0001sec\u0001' + encSection();
+  if (!ENC.on) h += '\u0001sec\u0001<h2 class="h">قفل التطبيق</h2><div class="card"><div class="sub">' + (lockInfo() ? 'القفل شغّال. بيطلب الرمز كل ما تفتح التطبيق.' : 'رمز بيطلبه التطبيق عند الفتح.') + ' <b>هو قفل محلي بس:</b> بيخبّي الشاشة وما بيشفّر ملف البيانات، فأي حدا بيفتح ملفات اللابتوب بيقدر يقرأه. عند التفعيل بتاخد كود استرجاع تكتبه، وبياناتك ما بتنحذف أبدا بسبب القفل.</div><div class="actions">' + (lockInfo() ? '<button class="btn sm" data-act="lockNow">قفل هلق</button><button class="btn sm danger" data-act="lockOff">إزالة القفل</button>' : '<button class="btn sm primary" data-act="lockOn">تفعيل القفل</button>') + '</div></div>';
+  h += '\u0001adv\u0001<h2 class="h">ربط التطبيق مع Claude Code</h2><div class="card"><div class="sub">ما في ربط مباشر. Claude Code بيشتغل على لابتوبك وبيقرأ ملف البيانات والتطبيق نفسه، وبتقدر تطلب منه يعدّل أو يضيف ميزات. هيك بيشتغل الربط: الملف هو نقطة الاتصال.</div>' +
     '<div class="money" style="margin:10px 0"><span>ملف البيانات: <b><bdi>' + (FS.status === 'ok' || FS.name ? esc(FS.name) : 'لسا ما اخترت') + '</bdi></b></span></div>' +
     (FS.name ? '<div class="sub">المتصفح ما بيعرض المسار الكامل. دور على هالاسم بمجلد اللي اخترته، أو انسخ مساره من مستكشف الملفات (Shift + كليك يمين، نسخ كمسار) وحطه مكان [PATH] بالنص تحت.</div>' : '<div class="sub">اختار مكان الحفظ من القسم فوق أول شي، بعدين انسخ مسار الملف وحطه مكان [PATH] بالنص.</div>') +
     '<div class="field" style="margin-top:12px"><label for="ccprompt">نص جاهز تلصقه بـ Claude Code</label><textarea id="ccprompt" dir="ltr" readonly rows="12">' + esc(ccPrompt()) + '</textarea></div><div class="actions"><button class="btn primary sm" data-act="cccopy">نسخ النص</button></div></div>';
-  h += '<h2 class="h">نسخة احتياطية</h2><div class="card"><div class="sub">بياناتك محفوظة بمتصفح اللابتوب بس. إذا مسحت بيانات المتصفح أو غيرت المتصفح بتروح، فخد نسخة بين فترة وفترة.' + (S.settings.lastBackup ? ' آخر نسخة: <bdi>' + esc(S.settings.lastBackup) + '</bdi>' : ' ما أخدت نسخة لسا.') + '</div><div class="actions"><button class="btn primary" data-act="export">تنزيل نسخة (JSON)</button><button class="btn" data-act="import">استرجاع من نسخة</button><button class="btn" data-act="csv">تنزيل العمليات (CSV)</button></div><input type="file" id="impfile" accept=".json,application/json" style="display:none"></div>';
-  h += '<h2 class="h">رصيد البداية</h2><div class="card"><div class="sub">إذا كان معك مصاري قبل ما تبدأ تسجّل، حطها هون.</div><div class="money" style="margin-top:8px"><span>دولار <b>' + usd(S.settings.openUSD) + '</b></span><span>ليرة <b>' + syp(S.settings.openSYP) + '</b></span></div><div class="actions"><button class="btn sm" data-act="opening">تعديل</button></div></div>';
+  h += '\u0001data\u0001<h2 class="h">نسخة احتياطية</h2><div class="card"><div class="sub">بياناتك محفوظة بمتصفح اللابتوب بس. إذا مسحت بيانات المتصفح أو غيرت المتصفح بتروح، فخد نسخة بين فترة وفترة.' + (S.settings.lastBackup ? ' آخر نسخة: <bdi>' + esc(S.settings.lastBackup) + '</bdi>' : ' ما أخدت نسخة لسا.') + '</div><div class="actions"><button class="btn primary" data-act="export">تنزيل نسخة (JSON)</button><button class="btn" data-act="import">استرجاع من نسخة</button><button class="btn" data-act="csv">تنزيل العمليات (CSV)</button></div><input type="file" id="impfile" accept=".json,application/json" style="display:none"></div>';
+  h += '\u0001data\u0001<h2 class="h">رصيد البداية</h2><div class="card"><div class="sub">إذا كان معك مصاري قبل ما تبدأ تسجّل، حطها هون.</div><div class="money" style="margin-top:8px"><span>دولار <b>' + usd(S.settings.openUSD) + '</b></span><span>ليرة <b>' + syp(S.settings.openSYP) + '</b></span></div><div class="actions"><button class="btn sm" data-act="opening">تعديل</button></div></div>';
   var rk = Object.keys(S.rates).sort().reverse().slice(0, 10);
-  h += '<h2 class="h">آخر أسعار الصرف</h2><div class="card">' + (rk.length ? rk.map(function (d) { return '<div class="money" style="padding:5px 0"><span>' + dayName(d) + '</span><b><bdi>' + fmt(S.rates[d], 2) + '</bdi> ل.س</b></div>'; }).join('') : '<div class="sub">لسا ما سجّلت أي سعر.</div>') + '</div>';
-  h += '<h2 class="h">مسح كل البيانات</h2><div class="card"><div class="sub">بيمسح كل شي من هالمتصفح. خد نسخة قبل.</div><div class="actions"><button class="btn danger sm" data-act="wipe">مسح الكل</button></div></div>';
-  return h;
+  h += '\u0001adv\u0001<h2 class="h">آخر أسعار الصرف</h2><div class="card">' + (rk.length ? rk.map(function (d) { return '<div class="money" style="padding:5px 0"><span>' + dayName(d) + '</span><b><bdi>' + fmt(S.rates[d], 2) + '</bdi> ل.س</b></div>'; }).join('') : '<div class="sub">لسا ما سجّلت أي سعر.</div>') + '</div>';
+  h += '\u0001adv\u0001<h2 class="h">مسح كل البيانات</h2><div class="card"><div class="sub">بيمسح كل شي من هالمتصفح. خد نسخة قبل.</div><div class="actions"><button class="btn danger sm" data-act="wipe">مسح الكل</button></div></div>';
+  var G = { data: ['💾', 'البيانات والنسخ الاحتياطي', 'مكان الحفظ، النسخ، رصيد البداية، السلة'], google: ['☁', 'غوغل درايف', 'مزامنة بين الأجهزة'], sec: ['🔒', 'التشفير والقفل', 'حماية بياناتك'], look: ['🎨', 'المظهر', 'داكن/فاتح والألوان'], adv: ['🧰', 'متقدم', 'Claude Code، أسعار الصرف، عن التطبيق، مسح الكل'] };
+  var parts = h.split('\u0001'), acc = {};
+  for (var pi = 1; pi < parts.length; pi += 2) acc[parts[pi]] = (acc[parts[pi]] || '') + parts[pi + 1];
+  var out = '<div class="sgroups">';
+  ['data', 'google', 'sec', 'look', 'adv'].forEach(function (g) { if (!acc[g]) return; out += '<details class="fold sg" data-g="s_' + g + '"' + (((UI.openG || {})['s_' + g] === undefined ? g === 'data' : UI.openG['s_' + g]) ? ' open' : '') + '><summary><span class="gi">' + G[g][0] + '</span><span class="gt">' + G[g][1] + '<small>' + G[g][2] + '</small></span></summary><div class="fbody">' + acc[g] + '</div></details>'; });
+  return out + '</div>';
 }
 
 /* ---------- render ---------- */
+// v17: visual effects only (count-up, hero tilt, entrance)
+var FXV = null, RM = window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches;
+function fx() {
+  var app = document.getElementById('app'); if (!app) return;
+  Array.prototype.forEach.call(app.querySelectorAll('.hero'), function (hr) {
+    if (hr.parentNode.className !== 'hero-wrap') { var w = document.createElement('div'); w.className = 'hero-wrap'; hr.parentNode.insertBefore(w, hr); w.appendChild(hr); }
+    if (RM) return;
+    hr.onpointermove = function (e) { var r = hr.getBoundingClientRect(), x = (e.clientX - r.left) / r.width, y = (e.clientY - r.top) / r.height; hr.style.setProperty('--ry', ((x - .5) * -10) + 'deg'); hr.style.setProperty('--rx', ((y - .5) * 8) + 'deg'); hr.style.setProperty('--mx', (x * 100) + '%'); hr.style.setProperty('--my', (y * 100) + '%'); };
+    hr.onpointerleave = function () { hr.style.setProperty('--rx', '0deg'); hr.style.setProperty('--ry', '0deg'); };
+  });
+  var key = UI.view + '|' + UI.m + '|' + UI.y;
+  if (key === FXV) return; FXV = key;
+  Array.prototype.forEach.call(app.children, function (c) { });
+  var ch = app.children; for (var i = 0; i < ch.length; i++) { ch[i].style.animation = 'rise .6s cubic-bezier(.34,1.56,.64,1) ' + Math.min(i, 8) * 0.04 + 's backwards'; }
+  if (RM) return;
+  Array.prototype.forEach.call(app.querySelectorAll('.hero .big bdi,.hero .big2 bdi,.stat .v bdi'), function (el) {
+    var t = el.textContent, m = t.match(/[\d,]+(\.\d+)?/); if (!m) return;
+    var tgt = parseFloat(m[0].replace(/,/g, '')), dec = m[1] ? m[1].length - 1 : 0, pre = t.slice(0, m.index), post = t.slice(m.index + m[0].length);
+    if (!(tgt > 0)) return; var t0 = null;
+    function step(ts) { if (t0 === null) t0 = ts; var p = Math.min(1, (ts - t0) / 700), e = 1 - Math.pow(1 - p, 3); el.textContent = pre + Number(tgt * e).toLocaleString('en-US', { minimumFractionDigits: dec, maximumFractionDigits: dec }) + post; if (p < 1) requestAnimationFrame(step); else el.textContent = t; }
+    requestAnimationFrame(step);
+  });
+}
+
+document.addEventListener('toggle', function (ev) { var d = ev.target; if (!d || !d.getAttribute) return; var g = d.getAttribute('data-g'); if (!g) return; if (!UI.openG) UI.openG = {}; UI.openG[g] = d.open; }, true);
 function render() {
   if (ENC.locked) return;
   applyTheme();
@@ -1245,17 +1275,22 @@ function render() {
   var lockBtn = (lockInfo() || ENC.on) ? '<button class="ratepill" data-act="lockNow">🔒 قفل</button>' : '';
   var lb = S.settings.lastBackup, stale = !lb || (new Date(today()) - new Date(lb)) > 7 * 864e5;
   var h = '<header class="top"><h1>حساباتي<span class="spark"></span></h1><div class="actions" style="margin:0">' + fsPill() + drivePill() + themeBtn + lockBtn + '<button class="ratepill' + (stale ? ' warn' : '') + '" data-act="export" title="' + (lb ? 'آخر نسخة ' + esc(lb) : 'ما أخدت نسخة لسا') + '">⬇ نسخة احتياطية' + (lb ? ' <small><bdi>' + esc(lb) + '</bdi></small>' : '') + '</button><button class="ratepill' + (ex ? '' : ' warn') + '" data-act="rate">' + (ex ? 'سعر اليوم: <b><bdi>' + fmt(r, 2) + '</bdi></b> ل.س' : 'اكتب سعر صرف اليوم' + (r ? ' (آخر سعر <bdi>' + fmt(r, 2) + '</bdi>)' : '')) + '</button></div></header>';
-  h += '<nav class="tabs">' + [['dash', 'الرئيسية'], ['tx', 'العمليات'], ['cal', 'التقويم'], ['work', 'شغلي'], ['save', 'المدخرات'], ['debts', 'الديون'], ['rep', 'التقارير'], ['set', 'الإعدادات']].map(function (t) { return '<button data-act="nav" data-v="' + t[0] + '" class="' + (UI.view === t[0] ? 'on' : '') + '">' + t[1] + '</button>'; }).join('') + '</nav>';
-  if (!ex && UI.view !== 'set') h += '<div class="banner"><span>ما كتبت سعر الصرف لليوم. العمليات بين العملات بتنحسب على ' + (r ? 'آخر سعر (' + fmt(r, 2) + ')' : 'سعر غير موجود، فالتحويل مو ظاهر') + '.</span><button class="btn sm primary" data-act="rate">اكتب السعر</button></div>';
-  if (FS.status === 'needperm') h += '<div class="banner"><span>المتصفح بدو إذنك من جديد ليكمل الحفظ بملف البيانات (' + esc(FS.name) + '). لحد ما تسمح، التغييرات بتنحفظ بالمتصفح بس. نصيحة: نزّل نسخة احتياطية أول، بعدين اسمح. إذا النسختين اختلفوا رح أسألك قبل ما أغيّر أي شي.</span><span class="actions" style="margin:0"><button class="btn sm" data-act="export">نزّل نسخة أول</button><button class="btn sm primary" data-act="fsgrant">اسمح بالوصول للملف</button></span></div>';
-  else if (FS.status === 'bad') h += '<div class="banner"><span>' + esc(FS.err) + '. ما انكتب شي بالملف. اختار ملف تاني من الإعدادات.</span></div>';
-  else if (FS.supported && FS.status === 'none' && UI.view !== 'set') h += '<div class="banner"><span>بياناتك هلق محفوظة بالمتصفح بس. اختار مكان على اللابتوب تنحفظ فيه كملف.</span><button class="btn sm primary" data-act="fspick">اختار مكان الحفظ</button></div>';
-  if (stale && !UI.bkHide && UI.view !== 'set') h += '<div class="banner"><span><b>تذكير النسخة الاحتياطية:</b> ' + (lb ? 'آخر نسخة كانت قبل أكثر من أسبوع (<bdi>' + esc(lb) + '</bdi>).' : 'ما أخدت نسخة احتياطية لسا.') + ' نزّل نسخة هلق.</span><span class="actions" style="margin:0"><button class="btn sm primary" data-act="export">نزّل نسخة</button><button class="btn sm ghost" data-act="bkhide">لاحقا</button></span></div>';
+  var MAIN = [['dash', 'الرئيسية'], ['tx', 'العمليات'], ['work', 'شغلي']], MORE = [['cal', 'التقويم', '📅'], ['save', 'المدخرات', '🐖'], ['debts', 'الديون', '🤝'], ['rep', 'التقارير', '📊'], ['set', 'الإعدادات', '⚙']];
+  var inMore = MORE.some(function (t) { return t[0] === UI.view; });
+  h += '<nav class="tabs">' + MAIN.map(function (t) { return '<button data-act="nav" data-v="' + t[0] + '" class="' + (UI.view === t[0] ? 'on' : '') + '">' + t[1] + '</button>'; }).join('') + '<button data-act="more" aria-expanded="' + (UI.more ? 'true' : 'false') + '" class="' + (inMore || UI.more ? 'on' : '') + '">' + (inMore ? MORE.filter(function (t) { return t[0] === UI.view; })[0][1] : 'المزيد') + ' ▾</button></nav>';
+  if (UI.more) h += '<div class="morepanel">' + MORE.map(function (t) { return '<button data-act="nav" data-v="' + t[0] + '" class="' + (UI.view === t[0] ? 'on' : '') + '"><span class="mi">' + t[2] + '</span>' + t[1] + '</button>'; }).join('') + '</div>';
+  var bn = [];
+  if (!ex && UI.view !== 'set') bn.push('<div class="banner"><span>ما كتبت سعر الصرف لليوم. العمليات بين العملات بتنحسب على ' + (r ? 'آخر سعر (' + fmt(r, 2) + ')' : 'سعر غير موجود، فالتحويل مو ظاهر') + '.</span><button class="btn sm primary" data-act="rate">اكتب السعر</button></div>');
+  if (FS.status === 'needperm') bn.push('<div class="banner"><span>المتصفح بدو إذنك من جديد ليكمل الحفظ بملف البيانات (' + esc(FS.name) + '). لحد ما تسمح، التغييرات بتنحفظ بالمتصفح بس. نصيحة: نزّل نسخة احتياطية أول، بعدين اسمح. إذا النسختين اختلفوا رح أسألك قبل ما أغيّر أي شي.</span><span class="actions" style="margin:0"><button class="btn sm" data-act="export">نزّل نسخة أول</button><button class="btn sm primary" data-act="fsgrant">اسمح بالوصول للملف</button></span></div>');
+  else if (FS.status === 'bad') bn.push('<div class="banner"><span>' + esc(FS.err) + '. ما انكتب شي بالملف. اختار ملف تاني من الإعدادات.</span></div>');
+  else if (FS.supported && FS.status === 'none' && UI.view !== 'set') bn.push('<div class="banner"><span>بياناتك هلق محفوظة بالمتصفح بس. اختار مكان على اللابتوب تنحفظ فيه كملف.</span><button class="btn sm primary" data-act="fspick">اختار مكان الحفظ</button></div>');
+  if (stale && !UI.bkHide && UI.view !== 'set') bn.push('<div class="banner"><span><b>تذكير النسخة الاحتياطية:</b> ' + (lb ? 'آخر نسخة كانت قبل أكثر من أسبوع (<bdi>' + esc(lb) + '</bdi>).' : 'ما أخدت نسخة احتياطية لسا.') + ' نزّل نسخة هلق.</span><span class="actions" style="margin:0"><button class="btn sm primary" data-act="export">نزّل نسخة</button><button class="btn sm ghost" data-act="bkhide">لاحقا</button></span></div>');
   var dueList = S.debts.filter(function (d) { return d.due && leftDebt(d) > 0 && d.due <= iso(new Date(Date.now() + 3 * 864e5)); }).sort(function (a, b) { return a.due.localeCompare(b.due); });
-  if (dueList.length && !UI.dueHide) h += '<div class="banner"><span><b>تذكير بالديون:</b> ' + dueList.slice(0, 4).map(function (d) { var od = d.due < today(); return esc(d.person) + ' (' + (d.dir === 'owe' ? 'عليك ' : 'إلك ') + money(leftDebt(d), d.cur) + ' · ' + (od ? 'متأخر منذ ' : 'استحقاق ') + '<bdi>' + d.due + '</bdi>)'; }).join('، ') + (dueList.length > 4 ? ' و' + (dueList.length - 4) + ' كمان' : '') + '</span><span class="actions" style="margin:0"><button class="btn sm primary" data-act="nav" data-v="debts">الديون</button><button class="btn sm ghost" data-act="duehide">إخفاء</button></span></div>';
-  if (noRateNeeded()) h += '<div class="banner"><span>في عمليات بدون سعر صرف، فالأرقام المحوّلة ناقصة.</span></div>';
+  if (dueList.length && !UI.dueHide) bn.push('<div class="banner"><span><b>تذكير بالديون:</b> ' + dueList.slice(0, 4).map(function (d) { var od = d.due < today(); return esc(d.person) + ' (' + (d.dir === 'owe' ? 'عليك ' : 'إلك ') + money(leftDebt(d), d.cur) + ' · ' + (od ? 'متأخر منذ ' : 'استحقاق ') + '<bdi>' + d.due + '</bdi>)'; }).join('، ') + (dueList.length > 4 ? ' و' + (dueList.length - 4) + ' كمان' : '') + '</span><span class="actions" style="margin:0"><button class="btn sm primary" data-act="nav" data-v="debts">الديون</button><button class="btn sm ghost" data-act="duehide">إخفاء</button></span></div>');
+  if (noRateNeeded()) bn.push('<div class="banner"><span>في عمليات بدون سعر صرف، فالأرقام المحوّلة ناقصة.</span></div>');
+  if (bn.length && !UI.bnHide) h += (bn.length === 1 ? bn[0] : '<details class="bnbox"' + (UI.openG && UI.openG.bn ? ' open' : '') + ' data-g="bn"><summary><span>⚠ عندك <bdi>' + bn.length + '</bdi> تنبيهات</span></summary>' + bn.join('') + '</details>') + (bn.length > 1 ? '<div class="bnx"><button class="btn sm ghost" data-act="bnhide">إخفاء التنبيهات</button></div>' : '');
   h += ({ dash: viewDash, tx: viewTx, cal: viewCal, work: viewWork, save: viewSave, debts: viewDebts, rep: viewRep, set: viewSettings })[UI.view]();
-  document.getElementById('app').innerHTML = h;
+  document.getElementById('app').innerHTML = h; fx();
   var bind = function (id, k) { var el = document.getElementById(id); if (!el) return; el.oninput = el.onchange = function () { UI.f[k] = el.value; var l = document.getElementById('txlist'); if (l) l.innerHTML = txListHtml(); }; };
   bind('fq', 'q'); bind('fcat', 'cat'); bind('ffrom', 'from'); bind('fto', 'to'); bind('fcur', 'cur'); bind('ftag', 'tag');
   var ca1 = document.getElementById('ca1'), ca2 = document.getElementById('ca2');
@@ -1333,7 +1368,9 @@ function debtForm(d, dir) {
     } });
 }
 var A = {
-  nav: function (e) { UI.view = e.v; UI.openJob = ''; if (e.v === 'cal') UI.day = UI.day || today(); },
+  more: function () { UI.more = !UI.more; },
+  bnhide: function () { UI.bnHide = true; },
+  nav: function (e) { UI.more = false; UI.view = e.v; UI.openJob = ''; if (e.v === 'cal') UI.day = UI.day || today(); },
   mprev: function () { var d = new Date(UI.y, UI.m - 1, 1); UI.y = d.getFullYear(); UI.m = d.getMonth(); UI.day = ''; },
   mnext: function () { var d = new Date(UI.y, UI.m + 1, 1); UI.y = d.getFullYear(); UI.m = d.getMonth(); UI.day = ''; },
   day: function (e) { UI.day = e.v; },
