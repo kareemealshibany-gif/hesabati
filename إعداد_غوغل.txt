@@ -1,0 +1,41 @@
+ربط حساباتي مع غوغل درايف (مجاني، مرة وحدة بس)
+================================================
+
+ليش مو شغّال بالدبل كليك؟
+غوغل ما بتسمح بتسجيل الدخول من ملف مفتوح مباشرة من اللابتوب (file://). لازم التطبيق يتفتح من عنوان إنترنت. في طريقتين:
+
+الطريقة أ) على اللابتوب (أبسط، بدون إنترنت للتطبيق نفسه)
+  - لازم يكون عندك Python (python.org). ويندوز: دبل كليك على run-windows.bat. ماك/لينكس: دبل كليك على run-mac-linux.command.
+  - بيفتح المتصفح على:  http://localhost:8765
+  - العنوان اللي بتحطه عند غوغل (Authorized JavaScript origin):  http://localhost:8765
+  - بياناتك بتتخزن بالمتصفح لهالعنوان. أول مرة افتح التطبيق من هون رح تلاقيه فاضي، بتسجّل دخول غوغل فبترجع البيانات. (أو استورد نسخة احتياطية.)
+
+الطريقة ب) رابط https دائم (أنسب إذا بدك تستعمله من أي جهاز)
+  - ارفع مجلد التطبيق على استضافة مجانية للملفات الثابتة، مثل Netlify Drop (app.netlify.com/drop) أو GitHub Pages أو Cloudflare Pages. بتاخد رابط مثل https://اسم.netlify.app
+  - الاستضافة بتحمل كود التطبيق بس. بياناتك ما بتنرفع عليها أبدا، وكمان الـ Client ID بتكتبه بالإعدادات مو بالكود.
+  - العنوان اللي بتحطه عند غوغل: رابطك https بدون / بالنهاية، مثلا  https://اسم.netlify.app
+  - هيك بتفتح التطبيق من أي لابتوب، بتسجّل دخول، وبترجع بياناتك.
+
+إنشاء الـ Client ID (نفس الخطوات للطريقتين)
+  1) افتح  console.cloud.google.com  وسجّل دخول بحساب gmail تبعك.
+  2) فوق دوس قائمة المشاريع > "New Project" > سمّيه "hesabati" > Create.
+  3) من القائمة: APIs & Services > Library > دور على "Google Drive API" > Enable.
+  4) APIs & Services > OAuth consent screen (أو Google Auth Platform):
+       - User Type: External > Create.
+       - اسم التطبيق: حساباتي. إيميل الدعم وإيميل المطوّر: إيميلك.
+       - Scopes: Add or remove scopes > حط  .../auth/drive.appdata  (Drive API, "See, create, and delete its own configuration data in your Google Drive") > Update.
+       - Test users: ضيف إيميلك gmail > Save.
+       - خلّيه بحالة Testing. ما بدك تنشره. (ملاحظة: بحالة Testing غوغل بتنهي الربط كل 7 أيام فبتحتاج تسجّل دخول من جديد بضغطة وحدة. إذا ما بدك هالشي دوس "Publish app"؛ بيظهر تحذير "تطبيق غير موثّق" بتدوس Advanced > Continue، وهو آمن لأنك صاحب التطبيق.)
+  5) APIs & Services > Credentials > Create Credentials > OAuth client ID:
+       - Application type: Web application. الاسم: hesabati.
+       - Authorized JavaScript origins > Add URI: حط العنوان (http://localhost:8765 أو رابط https تبعك). ما تحط redirect URI.
+       - Create.
+  6) انسخ الـ Client ID (بينتهي بـ apps.googleusercontent.com).
+  7) بالتطبيق: الإعدادات > "حسابك على غوغل" > الصق الـ Client ID > احفظ > "سجّل دخول بغوغل واتصل" > وافق على الصلاحية.
+
+بعدها
+  - كل تغيير بيترفع لحاله بعد ثواني. الحالة بتظهر فوق (☁ متزامن).
+  - جهاز جديد: افتح التطبيق، حط نفس الـ Client ID، سجّل دخول، بترجع البيانات.
+  - بين الحين والحين غوغل بتطلب منك تسجّل دخول من جديد (التوكن ساعة وحدة)، التطبيق بيحاول بصمت ولو ما زبط بيظهر زر "اضغط للاتصال".
+  - الصلاحية drive.appdata بتخلي التطبيق يشوف بس مجلده الخاص، مو ملفات درايف تبعتك. ما بيظهر الملف بدرايف العادي.
+  - فيك تشيل الوصول من myaccount.google.com/permissions
