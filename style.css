@@ -106,7 +106,7 @@ em.in{background:var(--good)}em.out{background:var(--bad)}em.added{background:va
 #toast.show{opacity:1}
 
 
-#lock{position:fixed;inset:0;z-index:100;background:var(--bg);display:flex;align-items:center;justify-content:center;padding:20px}
+#lock,#elock{position:fixed;inset:0;z-index:100;background:var(--bg);display:flex;align-items:center;justify-content:center;padding:20px}
 .lockbox{max-width:340px;width:100%;text-align:center}
 .lockbox h1{font-weight:500;font-size:34px;margin:0 0 6px}
 .lockbox input{text-align:center;font-size:22px;letter-spacing:6px}
@@ -127,3 +127,13 @@ em.in{background:var(--good)}em.out{background:var(--bad)}em.added{background:va
 html[data-theme=light] .hero .row{border-top-color:rgba(255,255,255,.3)}
 .ratepill.drv-ok{color:var(--good)}
 .ratepill.drv-error,.ratepill.drv-offline,.ratepill.drv-conflict,.ratepill.drv-signedout{color:var(--amber);border-color:var(--amber)}
+
+.dual{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin:6px 0 4px}
+.dual span{font-size:12px;opacity:.75}
+.dual .big{font-size:clamp(22px,6vw,32px);margin:2px 0 0;word-break:break-word}
+.pick{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px;max-height:92px;overflow:auto}
+.pick .pk{border:1px solid var(--line);background:color-mix(in srgb,var(--ink) 5%,transparent);color:var(--ink2);border-radius:99px;padding:4px 11px;font-size:12px;cursor:pointer}
+.pick .pk:hover{border-color:var(--a1);color:var(--a1)}
+
+.reckey{font-family:monospace;font-size:20px;letter-spacing:2px;text-align:center;padding:14px;border:1px dashed var(--a1);border-radius:12px;margin:10px 0;word-break:break-all;user-select:all}
+@media print{#elock{display:none !important}}

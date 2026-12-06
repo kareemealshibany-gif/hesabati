@@ -8,13 +8,15 @@ var CATS = ['أكل','مواصلات','إيجار','اشتراكات','ملاب�
 
 /* ---------- state ---------- */
 function blank() { return { v: 1, settings: { openUSD: 0, openSYP: 0, lastBackup: '' }, rates: {}, tx: [], jobs: [], wexp: [], saves: [], rec: [], debts: [], trash: [] }; }
+var ENC = { on: false, locked: false, raw: null, key: null, wraps: null, chain: Promise.resolve(), booted: false };
 var S = load();
 function load() {
-  try { var r = localStorage.getItem(KEY); if (r) { var d = JSON.parse(r); var b = blank(); for (var k in b) if (!(k in d)) d[k] = b[k]; return d; } } catch (e) {}
+  try { var r = localStorage.getItem(KEY); if (r && r.slice(0, 300).indexOf('"hesabati_enc"') >= 0) { ENC.on = true; ENC.locked = true; return blank(); } if (r) { var d = JSON.parse(r); var b = blank(); for (var k in b) if (!(k in d)) d[k] = b[k]; return d; } } catch (e) {}
   return blank();
 }
 function save() {
-  try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (e) { if (FS.status !== 'ok') toast('تعذر الحفظ: مساحة المتصفح ممتلئة أو ممنوعة'); }
+  if (ENC.locked) return;
+  persistLocal();
   if (FS.handle && FS.status !== 'ok') setDirty(true);
   fsQueue();
   driveQueue();
@@ -37,14 +39,13 @@ function setDirty(v) { try { if (v) localStorage.setItem(KEY + '-dirty', '1'); e
 function isDirty() { try { return localStorage.getItem(KEY + '-dirty') === '1'; } catch (e) { return false; } }
 var fsTimer = null, fsBusy = Promise.resolve();
 function fsQueue() {
-  if (FS.status !== 'ok' || !FS.handle) return;
+  if (ENC.locked || FS.status !== 'ok' || !FS.handle) return;
   clearTimeout(fsTimer);
   fsTimer = setTimeout(function () { fsBusy = fsBusy.then(fsWrite); }, 250);
 }
 function fsWrite() {
-  if (FS.status !== 'ok' || !FS.handle) return Promise.resolve();
-  var data = JSON.stringify(S, null, 1);
-  return FS.handle.createWritable().then(function (w) { return w.write(data).then(function () { return w.close(); }); }).then(function () {
+  if (ENC.locked || FS.status !== 'ok' || !FS.handle) return Promise.resolve();
+  return packData(S).then(function (data) { return FS.handle.createWritable().then(function (w) { return w.write(data).then(function () { return w.close(); }); }); }).then(function () {
     setDirty(false); FS.last = new Date().toTimeString().slice(0, 5); var el = document.getElementById('fslast'); if (el) el.textContent = FS.last;
   }).catch(function (e) { setDirty(true); FS.status = 'needperm'; FS.err = String(e && e.message || e); render(); });
 }
@@ -77,19 +78,23 @@ function mergeData(file, local) {
 function countsLine(d) { return d.tx.length + ' عملية، ' + d.jobs.length + ' شغلات/مجموعات، ' + d.wexp.length + ' مصروف شغل، ' + (d.saves || []).length + ' أهداف ادخار، ' + (d.rec || []).length + ' عمليات متكررة، ' + (d.debts || []).length + ' ديون، ' + (d.trash || []).length + ' بالسلة'; }
 var SAFEKEY = 'hesabati-safety', SAFEMAX = 2;
 function safeList() { try { return JSON.parse(localStorage.getItem(SAFEKEY)) || []; } catch (e) { return []; } }
+function safeStore(entry) {
+  var l = safeList(); l.unshift(entry); l = l.slice(0, SAFEMAX);
+  while (l.length) { try { localStorage.setItem(SAFEKEY, JSON.stringify(l)); return true; } catch (e) { if (l.length === 1) break; l.pop(); } }
+  return false;
+}
 function downloadSnapshot(d, tag) {
-  /* keeps only the latest SAFEMAX safety copies inside the browser (no files piling up in Downloads) */
-  var l = safeList(); l.unshift({ at: new Date().toISOString(), tag: tag, data: d });
-  l = l.slice(0, SAFEMAX);
-  while (l.length) { try { localStorage.setItem(SAFEKEY, JSON.stringify(l)); return; } catch (e) { if (l.length === 1) break; l.pop(); } }
-  download('hesabati-' + tag + '-' + today() + '.json', JSON.stringify(d, null, 1), 'application/json');
+  /* keeps only the latest SAFEMAX safety copies inside the browser; encrypted when encryption is on */
+  var at = new Date().toISOString();
+  if (ENC.on && ENC.key) { var js = JSON.stringify(d); encPack(js).then(function (e) { safeStore({ at: at, tag: tag, enc: e }); }); return; }
+  if (!safeStore({ at: at, tag: tag, data: d })) download('hesabati-' + tag + '-' + today() + '.json', JSON.stringify(d, null, 1), 'application/json');
 }
 function safeSection() {
   var l = safeList(); if (!l.length) return '';
-  return '<h2 class="h">نسخ الأمان</h2><div class="card"><div class="sub">قبل أي دمج أو استبدال بنحفظ نسخة أمان لللي رح ينشال. بنحتفظ بآخر ' + SAFEMAX + ' بس عشان ما يكبر الحجم.</div>' + l.map(function (x, i) { return '<div class="tx"><div class="main"><div class="t">' + esc(x.tag) + '</div><div class="sub"><bdi>' + esc(x.at.slice(0, 16).replace('T', ' ')) + '</bdi> · ' + esc(countsLine(x.data)) + '</div></div><button class="btn sm" data-act="safedl" data-v="' + i + '">نزّل</button></div>'; }).join('') + '</div>';
+  return '<h2 class="h">نسخ الأمان</h2><div class="card"><div class="sub">قبل أي دمج أو استبدال بنحفظ نسخة أمان لللي رح ينشال. بنحتفظ بآخر ' + SAFEMAX + ' بس عشان ما يكبر الحجم.</div>' + l.map(function (x, i) { return '<div class="tx"><div class="main"><div class="t">' + esc(x.tag) + '</div><div class="sub"><bdi>' + esc(x.at.slice(0, 16).replace('T', ' ')) + '</bdi> · ' + (x.data ? esc(countsLine(x.data)) : 'مشفّرة') + '</div></div><button class="btn sm" data-act="safedl" data-v="' + i + '">نزّل</button></div>'; }).join('') + '</div>';
 }
 function applyData(handle, d) {
-  S = d; try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (e) {}
+  S = d; persistLocal();
   FS.handle = handle; FS.name = handle.name; FS.status = 'ok';
   return fsWrite().then(function () { runRec(); render(); });
 }
@@ -97,11 +102,11 @@ function fsReadAndUse(handle) {
   return handle.getFile().then(function (f) { return f.text(); }).then(function (txt) {
     FS.handle = handle; FS.name = handle.name;
     if (!txt.trim()) { FS.status = 'ok'; return fsWrite(); }
-    var d = parseData(txt);
-    if (!d) { FS.status = 'bad'; FS.err = 'الملف مو بصيغة بيانات التطبيق'; return; }
+    return decryptAny(txt).then(function (d) {
+    if (!d) { FS.status = 'bad'; FS.err = 'الملف مشفّر بعبارة تانية أو مو بصيغة بيانات التطبيق'; return; }
     var local = S, same = stable(d) === stable(local);
     var localEmpty = !local.tx.length && !local.jobs.length && !local.wexp.length && !(local.saves || []).length && !(local.rec || []).length && !(local.debts || []).length && !Object.keys(local.rates).length;
-    if (same || (localEmpty && !isDirty())) { S = d; try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (e) {} FS.status = 'ok'; setDirty(false); return; }
+    if (same || (localEmpty && !isDirty())) { S = d; persistLocal(); FS.status = 'ok'; setDirty(false); return; }
     /* two different copies: never choose silently */
     FS.status = 'conflict'; FS.fileData = d;
     var dirty = isDirty();
@@ -114,6 +119,7 @@ function fsReadAndUse(handle) {
         { label: 'استخدم المتصفح فقط', cls: 'danger', fn: function () { downloadSnapshot(d, 'file-discarded'); applyData(handle, local).then(function () { toast('استخدمت المتصفح، وانحفظت نسخة أمان'); }); } },
         { label: 'قرر لاحقا (ما يتغير شي)', cls: 'ghost', fn: function () { FS.status = 'needperm'; render(); } }
       ]);
+    });
   });
 }
 function fsInit() {
@@ -138,7 +144,7 @@ function fsPick() {
   window.showSaveFilePicker({ suggestedName: 'hesabati-data.json', types: [{ description: 'ملف بيانات حساباتي (JSON)', accept: { 'application/json': ['.json'] } }] }).then(function (h) {
     return h.getFile().then(function (f) { return f.text(); }).then(function (txt) {
       var done = function () { return idb('readwrite', function (st) { return st.put(h, 'handle'); }).catch(function () { toast('انحفظ الملف بس ما قدرت أتذكر مكانه للمرة الجاية'); }).then(function () { render(); toast('تم. البيانات بتنحفظ بالملف: ' + h.name); }); };
-      if (txt.trim() && parseData(txt)) {
+      if (txt.trim() && (parseData(txt) || isEnv(txt))) {
         fsReadAndUse(h).then(done);
       } else if (txt.trim()) { toast('هالملف مو ملف بيانات التطبيق. اختار ملف جديد أو فاضي.'); }
       else { FS.handle = h; FS.name = h.name; FS.status = 'ok'; fsWrite().then(done); }
@@ -208,6 +214,207 @@ function toUSD(a, cur, date) { if (cur === 'USD') return a; var r = rateFor(date
 function toSYP(a, cur, date) { if (cur === 'SYP') return a; var r = rateFor(date); return r ? a * r : 0; }
 function noRateNeeded() { return S.tx.some(function (t) { return t.cur !== 'USD' && !rateFor(t.date); }); }
 
+/* ---------- encryption (AES-256-GCM, key wrapped by passphrase and by a recovery key) ---------- */
+var ENCOK = !!(window.crypto && crypto.subtle && window.TextEncoder);
+var TE = window.TextEncoder ? new TextEncoder() : null, TD = window.TextDecoder ? new TextDecoder() : null;
+function b64(u) { var s = '', i; for (i = 0; i < u.length; i += 8192) s += String.fromCharCode.apply(null, u.subarray(i, i + 8192)); return btoa(s); }
+function unb64(s) { var b = atob(s), u = new Uint8Array(b.length); for (var i = 0; i < b.length; i++) u[i] = b.charCodeAt(i); return u; }
+function rbytes(n) { var u = new Uint8Array(n); crypto.getRandomValues(u); return u; }
+function isEnv(txt) { return typeof txt === 'string' && txt.slice(0, 300).indexOf('"hesabati_enc"') >= 0; }
+function kekOf(secret, salt, iter) {
+  if (!(iter >= 1000 && iter <= 5000000)) return Promise.reject(new Error('bad kdf'));
+  return crypto.subtle.importKey('raw', TE.encode(String(secret).normalize('NFKC')), 'PBKDF2', false, ['deriveKey']).then(function (base) {
+    return crypto.subtle.deriveKey({ name: 'PBKDF2', hash: 'SHA-256', salt: salt, iterations: iter }, base, { name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt']);
+  });
+}
+function wrapRaw(raw, secret, iter) {
+  var s = rbytes(16), iv = rbytes(12);
+  return kekOf(secret, s, iter).then(function (k) { return crypto.subtle.encrypt({ name: 'AES-GCM', iv: iv }, k, raw); }).then(function (c) { return { s: b64(s), i: iter, iv: b64(iv), c: b64(new Uint8Array(c)) }; });
+}
+function unwrapRaw(w, secret) {
+  return kekOf(secret, unb64(w.s), w.i).then(function (k) { return crypto.subtle.decrypt({ name: 'AES-GCM', iv: unb64(w.iv) }, k, unb64(w.c)); }).then(function (r) { return new Uint8Array(r); });
+}
+function dekKey(raw) { return crypto.subtle.importKey('raw', raw, 'AES-GCM', false, ['encrypt', 'decrypt']); }
+function sameRaw(a, b) { if (!a || !b || a.length !== b.length) return false; for (var i = 0; i < a.length; i++) if (a[i] !== b[i]) return false; return true; }
+function encPack(obj) {
+  var iv = rbytes(12), txt = typeof obj === 'string' ? obj : JSON.stringify(obj);
+  return crypto.subtle.encrypt({ name: 'AES-GCM', iv: iv }, ENC.key, TE.encode(txt)).then(function (c) {
+    return JSON.stringify({ hesabati_enc: 1, v: 1, alg: 'AES-256-GCM+PBKDF2-SHA256', wraps: ENC.wraps, iv: b64(iv), ct: b64(new Uint8Array(c)) });
+  });
+}
+function envDecrypt(env, key) { return crypto.subtle.decrypt({ name: 'AES-GCM', iv: unb64(env.iv) }, key, unb64(env.ct)).then(function (p) { return JSON.parse(TD.decode(p)); }); }
+function packData(obj) { return ENC.on && ENC.key ? encPack(obj) : Promise.resolve(JSON.stringify(obj, null, 1)); }
+/* unwrap with passphrase, or with the recovery key typed in the same box */
+function unwrapEither(env, secret) {
+  return unwrapRaw(env.wraps.p, secret).then(function (r) { return { raw: r, how: 'p' }; }, function () {
+    return unwrapRaw(env.wraps.r, String(secret).trim().toUpperCase()).then(function (r) { return { raw: r, how: 'r' }; });
+  });
+}
+function askPass(env, msg) {
+  return new Promise(function (res) {
+    openForm({ title: msg || 'الملف مشفّر. اكتب عبارة التشفير', fields: [{ k: 'p', label: 'عبارة التشفير (أو مفتاح الاسترجاع)', type: 'password' }], ok: 'فتح',
+      onSave: function (v) { unwrapEither(env, v.p).then(function (r) { res(r); }, function () { res(askPass(env, 'العبارة غلط، جرّب مرة تانية')); }); },
+      onCancel: function () { res(null); } });
+  });
+}
+/* text of a data file (plain or encrypted) -> data object, or null */
+function decryptAny(txt, info) {
+  var j; try { j = JSON.parse(txt); } catch (e) { return Promise.resolve(null); }
+  if (!j) return Promise.resolve(null);
+  if (!j.hesabati_enc) return Promise.resolve(j.tx && j.jobs ? normalize(j) : null);
+  var first = ENC.key ? envDecrypt(j, ENC.key).catch(function () { return null; }) : Promise.resolve(null);
+  return first.then(function (d) {
+    if (d) return normalize(d);
+    return askPass(j).then(function (r) {
+      if (!r) { if (info) info.cancel = true; return null; }
+      if (info) { info.raw = r.raw; info.wraps = j.wraps; }
+      return dekKey(r.raw).then(function (k) { return envDecrypt(j, k); }).then(normalize);
+    });
+  }).catch(function () { return null; });
+}
+function encAdopt(raw, wraps) {
+  return dekKey(raw).then(function (k) { ENC.raw = raw; ENC.key = k; ENC.wraps = wraps; ENC.on = true; ENC.locked = false; try { localStorage.removeItem(LKEY); } catch (e) {} persistLocal(); toast('هالجهاز صار يستعمل نفس عبارة تشفير غوغل درايف'); });
+}
+function persistLocal() {
+  if (ENC.locked) return;
+  if (ENC.on && ENC.key) {
+    ENC.chain = ENC.chain.then(function () { return encPack(S); }).then(function (t) { localStorage.setItem(KEY, t); }).catch(function () { toast('تعذر حفظ البيانات المشفرة: مساحة المتصفح'); });
+  } else {
+    try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (e) { if (FS.status !== 'ok') toast('تعذر الحفظ: مساحة المتصفح ممتلئة أو ممنوعة'); }
+  }
+}
+function showEncLock() {
+  var el = document.getElementById('elock');
+  if (!ENC.locked) { if (el) el.remove(); return; }
+  if (!el) { el = document.createElement('div'); el.id = 'elock'; document.body.appendChild(el); }
+  el.innerHTML = '<form class="lockbox"><h1>حساباتي<span class="spark"></span></h1><p class="sub">بياناتك مشفّرة. اكتب عبارة التشفير لتفتحها</p><div class="field"><input id="epass" type="password" autocomplete="off" aria-label="عبارة التشفير" style="letter-spacing:0;font-size:18px"></div><div class="actions" style="justify-content:center"><button class="btn primary" type="submit">فتح</button><button class="btn ghost" type="button" id="eforgot">نسيت العبارة؟</button></div><div id="emsg" class="sub" style="color:var(--bad)"></div></form>';
+  var inp = el.querySelector('#epass'); inp.focus();
+  var busy = false;
+  el.querySelector('form').onsubmit = function (e) {
+    e.preventDefault(); if (busy || !inp.value) return; busy = true; el.querySelector('#emsg').textContent = 'عم أفتح…';
+    encUnlock(inp.value).then(function () { busy = false; }, function (er) { busy = false; el.querySelector('#emsg').textContent = er && er.message === 'nodata' ? 'ما لقيت البيانات المشفرة بهالمتصفح' : 'العبارة غلط'; inp.value = ''; });
+  };
+  el.querySelector('#eforgot').onclick = function () {
+    var v = prompt('اكتب مفتاح الاسترجاع (الموزّع بمجموعات 4 أحرف) واللي حفظته أول مرة:'); if (!v) return;
+    el.querySelector('#emsg').textContent = 'عم أفتح…';
+    encUnlock(v, true).then(function () { }, function () { el.querySelector('#emsg').textContent = 'مفتاح الاسترجاع غلط'; });
+  };
+}
+function encUnlock(secret, viaRec) {
+  var r = localStorage.getItem(KEY), env; try { env = JSON.parse(r); } catch (e) {}
+  if (!env || !env.hesabati_enc) return Promise.reject(new Error('nodata'));
+  return unwrapRaw(viaRec ? env.wraps.r : env.wraps.p, viaRec ? String(secret).trim().toUpperCase() : secret).then(function (raw) {
+    return dekKey(raw).then(function (k) { return envDecrypt(env, k).then(function (d) { return { raw: raw, k: k, d: d }; }); });
+  }).then(function (o) {
+    ENC.raw = o.raw; ENC.key = o.k; ENC.wraps = env.wraps; ENC.on = true; ENC.locked = false;
+    S = normalize(o.d); showEncLock(); afterUnlock();
+    if (viaRec) setTimeout(function () { encChangePass(true); }, 300);
+  });
+}
+function afterUnlock() { if (!ENC.booted) bootApp(); else { runRec(); render(); showLock(); fsQueue(); } }
+function encLockNow() {
+  ENC.chain.then(function () {
+    ENC.key = null; ENC.raw = null; S = blank(); ENC.locked = true;
+    document.getElementById('app').innerHTML = ''; document.getElementById('modal-root').innerHTML = ''; showEncLock();
+  });
+}
+function recoveryScreen(code, title, extra) {
+  var root = document.getElementById('modal-root');
+  root.innerHTML = '<div class="ov"><div class="modal"><h3>' + esc(title) + '</h3><p class="sub">مفتاح الاسترجاع هو الطريقة الوحيدة لفتح بياناتك إذا نسيت العبارة. بيظهر هلق بس. اكتبه على ورقة أو احفظه بمكان آمن خارج هالجهاز.</p><div class="reckey" dir="ltr">' + esc(code) + '</div>' + (extra ? '<p class="sub">' + extra + '</p>' : '') +
+    '<div class="actions"><button type="button" class="btn sm" id="rkprint">طباعة</button><button type="button" class="btn sm" id="rkfile">حفظ كملف نصي</button><button type="button" class="btn sm" id="rkcopy">نسخ</button></div>' +
+    '<div class="field check"><label><input type="checkbox" id="rkok"> حفظت مفتاح الاسترجاع بمكان آمن</label></div><div class="actions"><button type="button" class="btn primary" id="rkdone" disabled>تم</button></div></div></div>';
+  var txt = 'مفتاح استرجاع تطبيق حساباتي\n' + code + '\nمين بيملك هالمفتاح بيقدر يفتح بياناتك. خبّيه.\nأنشئ بتاريخ ' + today() + '\n';
+  root.querySelector('#rkprint').onclick = function () { var w = window.open('', '_blank'); if (!w) { toast('المتصفح منع النافذة. استعمل حفظ كملف'); return; } w.document.write('<meta charset="utf-8"><body dir="rtl" style="font-family:sans-serif;padding:40px"><h2>مفتاح استرجاع حساباتي</h2><p style="font-size:26px;letter-spacing:3px;direction:ltr;font-family:monospace">' + esc(code) + '</p><p>مين بيملك هالمفتاح بيقدر يفتح بياناتك. خبّيه بمكان آمن.</p><p>' + today() + '</p></body>'); w.document.close(); w.focus(); w.print(); };
+  root.querySelector('#rkfile').onclick = function () { download('hesabati-recovery-key.txt', txt, 'text/plain'); };
+  root.querySelector('#rkcopy').onclick = function () { try { navigator.clipboard.writeText(code).then(function () { toast('اننسخ'); }); } catch (e) { toast('تعذر النسخ'); } };
+  var ok = root.querySelector('#rkok'), dn = root.querySelector('#rkdone');
+  ok.onchange = function () { dn.disabled = !ok.checked; };
+  dn.onclick = function () { root.innerHTML = ''; render(); };
+}
+function encEnable() {
+  if (!ENCOK) { toast('هالمتصفح ما بيدعم التشفير'); return; }
+  openForm({ title: 'تفعيل تشفير كل البيانات', ok: 'شفّر بياناتي',
+    fields: [
+      { k: 'p1', label: 'عبارة التشفير (8 خانات على الأقل، جملة طويلة أحسن)', type: 'password', hint: 'مهم: العبارة ما بتنحفظ بأي مكان. إذا نسيتها وضاع مفتاح الاسترجاع، بياناتك ما بتنفتح أبدا ولا حدا بيقدر يساعدك، ولا حتى أنا.' },
+      { k: 'p2', label: 'أعد كتابة العبارة', type: 'password' },
+      { k: 'ack', label: 'فهمت إنو نسيان العبارة مع ضياع مفتاح الاسترجاع بيعني ضياع البيانات', type: 'check', value: false }],
+    validate: function (v) { return v.p1.length < 8 ? 'العبارة لازم 8 خانات على الأقل' : v.p1 !== v.p2 ? 'العبارتين مو متطابقتين' : !v.ack ? 'لازم تأكد إنك فهمت التحذير' : ''; },
+    onSave: function (v) { encSetup(v.p1); } });
+}
+function encSetup(pass) {
+  toast('عم أشفّر بياناتك، لحظة…');
+  var snap = JSON.parse(JSON.stringify(S)), old = localStorage.getItem(KEY), code = randCode(24), raw = rbytes(32), wp, wr, key;
+  return wrapRaw(raw, pass, 600000).then(function (w) { wp = w; return wrapRaw(raw, code, 100000); }).then(function (w) {
+    wr = w; return dekKey(raw);
+  }).then(function (k) {
+    key = k; ENC.raw = raw; ENC.key = k; ENC.wraps = { p: wp, r: wr };
+    return encPack(snap);
+  }).then(function (env) {
+    /* verify: open it again from the passphrase alone and compare */
+    return unwrapRaw(wp, pass).then(dekKey).then(function (k2) { return envDecrypt(JSON.parse(env), k2); }).then(function (back) {
+      if (stable(back) !== stable(snap)) throw new Error('verify');
+      download('hesabati-backup-before-encryption-' + today() + '.json', JSON.stringify(snap, null, 1), 'application/json');
+      localStorage.setItem(KEY, env);
+      return envDecrypt(JSON.parse(localStorage.getItem(KEY)), key);
+    });
+  }).then(function (rb) {
+    if (stable(rb) !== stable(snap)) throw new Error('verify2');
+    ENC.on = true; try { localStorage.removeItem(LKEY); } catch (e) {}
+    return convertSafety(true);
+  }).then(function () {
+    fsQueue(); if (DST.cid && DST.on && DR.ready) driveQueue();
+    recoveryScreen(code, 'حفظ مفتاح الاسترجاع', 'نزّلنا نسخة غير مشفّرة من بياناتك قبل التشفير (hesabati-backup-before-encryption). احفظها بمكان آمن، أو احذفها بعد ما تتأكد إنو كل شي زابط، لأنها مقروءة لأي حدا.');
+  }).catch(function () {
+    ENC.on = false; ENC.key = null; ENC.raw = null; ENC.wraps = null;
+    if (old !== null) try { localStorage.setItem(KEY, old); } catch (e) {}
+    toast('فشل التشفير. بياناتك ما تغيّرت.');
+  });
+}
+function encChangePass(forced) {
+  openForm({ title: forced ? 'اختار عبارة تشفير جديدة' : 'تغيير عبارة التشفير', ok: 'حفظ',
+    fields: (forced ? [] : [{ k: 'cur', label: 'العبارة الحالية', type: 'password' }]).concat([{ k: 'p1', label: 'العبارة الجديدة (8 خانات على الأقل)', type: 'password' }, { k: 'p2', label: 'أعد كتابتها', type: 'password' }]),
+    validate: function (v) { return v.p1.length < 8 ? 'العبارة لازم 8 خانات على الأقل' : v.p1 !== v.p2 ? 'العبارتين مو متطابقتين' : ''; },
+    onSave: function (v) {
+      var chk = forced ? Promise.resolve() : unwrapRaw(ENC.wraps.p, v.cur);
+      chk.then(function () { return wrapRaw(ENC.raw, v.p1, 600000); }).then(function (w) { ENC.wraps = { p: w, r: ENC.wraps.r }; persistLocal(); fsQueue(); driveQueue(); toast('تغيّرت العبارة'); }, function () { toast('العبارة الحالية غلط'); });
+    }, onCancel: function () { if (forced) setTimeout(function () { encChangePass(true); }, 50); } });
+}
+function encNewRec() {
+  openForm({ title: 'مفتاح استرجاع جديد', ok: 'أنشئ', fields: [{ k: 'cur', label: 'اكتب عبارة التشفير للتأكيد', type: 'password' }],
+    onSave: function (v) {
+      var code = randCode(24);
+      unwrapRaw(ENC.wraps.p, v.cur).then(function () { return wrapRaw(ENC.raw, code, 100000); }).then(function (w) { ENC.wraps = { p: ENC.wraps.p, r: w }; persistLocal(); fsQueue(); driveQueue(); recoveryScreen(code, 'مفتاح الاسترجاع الجديد', 'المفتاح القديم ما عاد يفتح البيانات الجديدة.'); }, function () { toast('العبارة غلط'); });
+    } });
+}
+function encDisable() {
+  openForm({ title: 'إلغاء التشفير', ok: 'إلغاء التشفير', fields: [{ k: 'cur', label: 'اكتب عبارة التشفير', type: 'password', hint: 'بتصير بياناتك (بالمتصفح وبغوغل درايف وبالملف) غير مشفّرة.' }],
+    onSave: function (v) {
+      unwrapRaw(ENC.wraps.p, v.cur).then(function () { return ENC.chain; }).then(function () { return convertSafety(false); }).then(function () {
+        ENC.on = false; persistLocal(); fsQueue(); driveQueue(); render(); toast('انلغى التشفير');
+      }, function () { toast('العبارة غلط'); });
+    } });
+}
+function convertSafety(toEnc) {
+  var l = safeList(), out = [];
+  return l.reduce(function (p, x) {
+    return p.then(function () {
+      if (toEnc && x.data) return encPack(x.data).then(function (e) { out.push({ at: x.at, tag: x.tag, enc: e }); });
+      if (!toEnc && x.enc) return decryptAny(x.enc).then(function (d) { if (d) out.push({ at: x.at, tag: x.tag, data: d }); });
+      out.push(x);
+    });
+  }, Promise.resolve()).then(function () { try { localStorage.setItem(SAFEKEY, JSON.stringify(out)); } catch (e) {} });
+}
+function encSection() {
+  var h = '<h2 class="h">تشفير البيانات</h2><div class="card">';
+  if (!ENCOK) return h + '<div class="sub">هالمتصفح ما بيدعم التشفير (لازم https أو localhost أو متصفح حديث).</div></div>';
+  if (ENC.on) {
+    h += '<div class="sub">🔐 <b>بياناتك مشفّرة</b> (AES-256) بالمتصفح، وبغوغل درايف، وبملف الحفظ، وبنسخ الأمان والنسخ الاحتياطية. بيتطلب عبارة التشفير كل ما تفتح التطبيق. ما بتنحفظ العبارة بأي مكان.</div><div class="actions"><button class="btn sm" data-act="lockNow">قفل هلق</button><button class="btn sm" data-act="encpass">غيّر العبارة</button><button class="btn sm" data-act="encrec">مفتاح استرجاع جديد</button><button class="btn sm" data-act="encplain">نزّل نسخة غير مشفّرة</button><button class="btn sm danger" data-act="encoff">إلغاء التشفير</button></div>';
+  } else {
+    h += '<div class="sub">شفّر كل بياناتك بعبارة بتختارها. بتتشفر البيانات بالمتصفح وبغوغل درايف وبملف الحفظ والنسخ الاحتياطية. بنحفظ نسخة غير مشفرة تلقائيا قبل البدء، وبنتأكد إنو الفك زابط قبل ما نبدّل.</div><div class="actions"><button class="btn sm primary" data-act="encon">فعّل التشفير</button></div>';
+  }
+  h += '<div class="sub"><b>تحذير:</b> إذا نسيت العبارة وضاع مفتاح الاسترجاع، ما في أي طريقة لاسترجاع البيانات. الأشياء اللي ما بتتشفر: ملف CSV والتقرير المطبوع واللي بتصدّره بإيدك كنص، وإعدادات الألوان وغوغل Client ID. وبما إنو Claude Code ما بيقدر يقرأ ملف مشفّر، استعمل "نزّل نسخة غير مشفّرة" لما تحتاجه (واحذفها بعدين).</div></div>';
+  return h;
+}
 /* ---------- Google Drive sync (drive.appdata only) ---------- */
 var DKEY = 'hesabati-drive', DNAME = 'hesabati-data.json', DSCOPE = 'https://www.googleapis.com/auth/drive.appdata';
 var DST = (function () { try { return JSON.parse(localStorage.getItem(DKEY)) || {}; } catch (e) { return {}; } })();
@@ -269,7 +476,8 @@ function driveFind() {
 }
 function driveDownload(id) { return dfetch('https://www.googleapis.com/drive/v3/files/' + id + '?alt=media').then(function (r) { return r.text(); }); }
 function driveUpload(id) {
-  var body = JSON.stringify(S, null, 1), h = dhash(S);
+  var h = dhash(S);
+  return packData(S).then(function (body) {
   var p;
   if (id) p = dfetch('https://www.googleapis.com/upload/drive/v3/files/' + id + '?uploadType=media&fields=id,modifiedTime', { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: body });
   else {
@@ -278,8 +486,9 @@ function driveUpload(id) {
     p = dfetch('https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&fields=id,modifiedTime', { method: 'POST', headers: { 'Content-Type': 'multipart/related; boundary=' + bd }, body: multi });
   }
   return p.then(function (r) { return r.json(); }).then(function (j) { DST.fileId = j.id; DST.mod = j.modifiedTime; DST.hash = h; dstSave(); });
+  });
 }
-function driveAdopt(d, f) { S = d; try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (e) {} DST.fileId = f.id; DST.mod = f.modifiedTime; DST.hash = dhash(d); dstSave(); runRec(); fsQueue(); render(); }
+function driveAdopt(d, f) { S = d; persistLocal(); DST.fileId = f.id; DST.mod = f.modifiedTime; DST.hash = dhash(d); dstSave(); runRec(); fsQueue(); render(); }
 /* one reconcile pass: decides upload / adopt / ask. Never overwrites a different copy silently. */
 function driveReconcile() {
   return driveFind().then(function (f) {
@@ -287,8 +496,10 @@ function driveReconcile() {
     var lh = dhash(S);
     if (f.modifiedTime === DST.mod && f.id === DST.fileId) { return lh !== DST.hash ? driveUpload(f.id) : null; }
     return driveDownload(f.id).then(function (txt) {
-      var d = parseData(txt);
-      if (!d) throw new Error('ملف غوغل درايف مو بصيغة التطبيق');
+      var info = {};
+      return decryptAny(txt, info).then(function (d) {
+      if (!d) throw new Error(info.cancel ? 'ملف درايف مشفّر ولازم عبارة التشفير لفتحه' : 'ملف غوغل درايف مو بصيغة التطبيق أو العبارة غلط');
+      return ((info.raw && (!ENC.on || !sameRaw(ENC.raw, info.raw))) ? encAdopt(info.raw, info.wraps) : Promise.resolve()).then(function () {
       var rh = dhash(d);
       if (rh === lh) { DST.fileId = f.id; DST.mod = f.modifiedTime; DST.hash = rh; dstSave(); return null; }
       if (DST.hash && rh === DST.hash) { DST.mod = f.modifiedTime; dstSave(); return driveUpload(f.id); }   /* only I changed */
@@ -299,11 +510,13 @@ function driveReconcile() {
         choiceBox('بياناتك بغوغل درايف غير بيانات هالجهاز',
           'بغوغل درايف: ' + countsLine(d) + '. بهالجهاز: ' + countsLine(S) + '. الأفضل تدمجهم. قبل أي اختيار بتنحفظ نسخة أمان من اللي رح ينشال (آخر نسختين بس، بالإعدادات).',
           [
-            { label: 'دمج الاثنين (مفضّل)', cls: 'primary', fn: function () { downloadSnapshot(d, 'drive-before-merge'); downloadSnapshot(S, 'device-before-merge'); var m = mergeData(d, S); S = m; try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (e) {} runRec(); fsQueue(); driveUpload(f.id).then(function () { driveSet('ok'); toast('تم الدمج والمزامنة'); render(); }, function (e) { driveFail(e); }); res(); } },
+            { label: 'دمج الاثنين (مفضّل)', cls: 'primary', fn: function () { downloadSnapshot(d, 'drive-before-merge'); downloadSnapshot(S, 'device-before-merge'); var m = mergeData(d, S); S = m; persistLocal(); runRec(); fsQueue(); driveUpload(f.id).then(function () { driveSet('ok'); toast('تم الدمج والمزامنة'); render(); }, function (e) { driveFail(e); }); res(); } },
             { label: 'استخدم نسخة درايف', cls: '', fn: function () { downloadSnapshot(S, 'device-discarded'); driveAdopt(d, f); driveSet('ok'); res(); } },
             { label: 'استخدم نسخة الجهاز', cls: 'danger', fn: function () { downloadSnapshot(d, 'drive-discarded'); driveUpload(f.id).then(function () { driveSet('ok'); }, driveFail); res(); } },
             { label: 'قرر لاحقا (ما يتغير شي)', cls: 'ghost', fn: function () { DR.ready = false; driveSet('signedout', 'القرار معلّق. دوس زامن لما تصير جاهز.'); res(); } }
           ]);
+      });
+      });
       });
     });
   });
@@ -316,7 +529,7 @@ function driveFail(e) {
   else driveSet('error', m);
 }
 function driveSyncNow(interactive) {
-  if (!DST.cid) return Promise.resolve();
+  if (!DST.cid || ENC.locked) return Promise.resolve();
   DR.busy = DR.busy.then(function () {
     if (DR.status === 'conflict') return;
     driveSet(interactive ? 'connecting' : 'syncing');
@@ -326,7 +539,7 @@ function driveSyncNow(interactive) {
 }
 var drvTimer = null;
 function driveQueue() {
-  if (!DST.cid || !DST.on || !DR.ready) return;
+  if (!DST.cid || !DST.on || !DR.ready || ENC.locked) return;
   clearTimeout(drvTimer);
   drvTimer = setTimeout(function () { driveSyncNow(false); }, 3000);
 }
@@ -458,8 +671,8 @@ function openForm(o) {
     if (f.type === 'select') {
       html += '<select id="' + id + '">' + f.options.map(function (op) { return '<option value="' + esc(op[0]) + '"' + (op[0] === v ? ' selected' : '') + '>' + esc(op[1]) + '</option>'; }).join('') + '</select>';
     } else {
-      html += '<input id="' + id + '" type="' + (f.type || 'text') + '" value="' + esc(v) + '"' + (f.step ? ' step="' + f.step + '"' : '') + (f.list ? ' list="dl_' + f.k + '"' : '') + (f.inputmode ? ' inputmode="' + f.inputmode + '"' : '') + ' autocomplete="off">';
-      if (f.list) html += '<datalist id="dl_' + f.k + '">' + f.list.map(function (x) { return '<option value="' + esc(x) + '">'; }).join('') + '</datalist>';
+      html += '<input id="' + id + '" type="' + (f.type || 'text') + '" value="' + esc(v) + '"' + (f.step ? ' step="' + f.step + '"' : '') + (f.inputmode ? ' inputmode="' + f.inputmode + '"' : '') + ' autocomplete="off">';
+      if (f.list && f.list.length) html += '<div class="pick">' + uniq(f.list).slice(0, 30).map(function (x) { return '<button type="button" class="pk" data-into="' + id + '" data-tag="' + (f.tagmode ? 1 : '') + '" data-val="' + esc(x) + '">' + esc(x) + '</button>'; }).join('') + '</div>';
     }
     if (f.hint) html += '<div class="hint">' + esc(f.hint) + '</div>';
     html += '</div>';
@@ -467,9 +680,16 @@ function openForm(o) {
   html += '<div class="actions"><button type="submit" class="btn primary">' + esc(o.ok || 'حفظ') + '</button><button type="button" class="btn ghost" id="mcancel">إلغاء</button></div></form></div>';
   root.innerHTML = html;
   var form = root.querySelector('form');
+  form.addEventListener('click', function (ev) {
+    var b = ev.target.closest && ev.target.closest('.pk'); if (!b) return;
+    var inp = document.getElementById(b.getAttribute('data-into')), v = b.getAttribute('data-val');
+    if (b.getAttribute('data-tag')) { var cur = parseTags(inp.value); if (cur.indexOf(v) < 0) cur.push(v); inp.value = cur.join('، '); } else inp.value = v;
+    inp.focus();
+  });
   function close() { root.innerHTML = ''; }
-  root.querySelector('#mcancel').onclick = close;
-  root.querySelector('.ov').addEventListener('mousedown', function (e) { if (e.target.className === 'ov') close(); });
+  function cancel() { close(); if (o.onCancel) o.onCancel(); }
+  root.querySelector('#mcancel').onclick = cancel;
+  root.querySelector('.ov').addEventListener('mousedown', function (e) { if (e.target.className === 'ov') cancel(); });
   form.onsubmit = function (e) {
     e.preventDefault();
     var vals = {};
@@ -491,6 +711,7 @@ function askRate(date, then) {
     onSave: function (v) { S.rates[date] = num(v.r); save(); toast('انحفظ سعر الصرف'); if (then) then(); render(); }
   });
 }
+function uniq(a) { var m = {}, o = []; a.forEach(function (x) { x = String(x).trim(); if (x && !m[x]) { m[x] = 1; o.push(x); } }); return o; }
 function parseTags(str) { var seen = {}, out = []; String(str || '').split(/[,،]/).forEach(function (x) { x = x.trim().replace(/^#/, ''); if (x && !seen[x]) { seen[x] = 1; out.push(x); } }); return out; }
 function allTags() { var m = {}; S.tx.forEach(function (t) { (t.tags || []).forEach(function (x) { m[x] = 1; }); }); return Object.keys(m).sort(); }
 function txForm(type, t) {
@@ -500,10 +721,10 @@ function txForm(type, t) {
     { k: 'amt', label: 'المبلغ', value: t ? t.amt : '', inputmode: 'decimal' },
     { k: 'cur', label: 'العملة', type: 'select', options: CUR_OPT, value: t ? t.cur : 'USD' },
     { k: 'date', label: 'التاريخ', type: 'date', value: d },
-    { k: 'tags', label: 'وسوم (اختياري، افصل بفاصلة)', value: t && t.tags ? t.tags.join('، ') : '', list: allTags(), hint: 'مثلا: سفر، عمل، هدية' }
+    { k: 'tags', label: 'وسوم (اختياري، افصل بفاصلة)', value: t && t.tags ? t.tags.join('، ') : '', list: uniq(allTags()), tagmode: 1, hint: 'مثلا: سفر، عمل، هدية' }
   ];
   if (type === 'in') f.splice(1, 0, { k: 'cat', label: 'مصدر الدخل', type: 'select', options: SOURCES.map(function (x) { return [x, x]; }), value: t ? t.cat : 'راتب الشغل' });
-  else f.push({ k: 'cat', label: 'التصنيف (اختياري)', value: t ? t.cat : '', list: CATS.concat(S.tx.filter(function (x) { return x.type === 'out' && x.cat; }).map(function (x) { return x.cat; })) });
+  else f.push({ k: 'cat', label: 'التصنيف (اختياري)', value: t ? t.cat : '', list: uniq(CATS.concat(S.tx.filter(function (x) { return x.type === 'out' && x.cat; }).map(function (x) { return x.cat; }))) });
   openForm({
     title: (t ? 'تعديل ' : 'تسجيل ') + (type === 'in' ? 'دخل' : 'مصروف'), fields: f,
     validate: function (v) { if (num(v.amt) <= 0) return 'اكتب مبلغ صحيح'; if (!v.date) return 'اختار التاريخ'; if (type === 'out' && !v.title.trim()) return 'اكتب على شو صرفت'; return ''; },
@@ -657,8 +878,8 @@ function rateChart() {
 function viewDash() {
   var b = balance(), mt = monthTx(UI.y, UI.m), inn = sumTx(mt, 'in'), out = sumTx(mt, 'out');
   var h = monthBar();
-  h += '<div class="hero"><div class="lab">الرصيد الحالي</div><div class="big">' + usd(b.usd) + '</div><div class="big2">' + syp(b.syp) + '</div>' +
-    '<div class="row"><div><span>بعملته الأصلية: دولار</span><b>' + usd(b.rawU) + '</b></div><div><span>بعملته الأصلية: ليرة</span><b>' + syp(b.rawS) + '</b></div></div></div>';
+  h += '<div class="hero"><div class="lab">الرصيد الحالي (كل عملة لحالها)</div><div class="dual"><div><span>رصيد الدولار</span><div class="big">' + usd(b.rawU) + '</div></div><div><span>رصيد الليرة</span><div class="big">' + syp(b.rawS) + '</div></div></div>' +
+    '<div class="row"><div><span>المجموع بالدولار (محوّل، تقريبي)</span><b>' + usd(b.usd) + '</b></div><div><span>المجموع بالليرة (محوّل، تقريبي)</span><b>' + syp(b.syp) + '</b></div></div><div class="hint" style="margin-top:8px;color:rgba(255,255,255,.7)">الأرصدة الأصلية ما بتتأثر بسعر الصرف. المجموع المحوّل بيستعمل سعر كل يوم لحاله.</div></div>';
   h += '<div class="grid2"><div class="card stat in"><div class="lab">دخل ' + MONTHS[UI.m] + '</div><div class="v">' + usd(inn.usd) + '</div><div class="v2">' + syp(inn.syp) + '</div></div>' +
     '<div class="card stat out"><div class="lab">مصروف ' + MONTHS[UI.m] + '</div><div class="v">' + usd(out.usd) + '</div><div class="v2">' + syp(out.syp) + '</div></div></div>';
   h += '<div class="actions"><button class="btn primary" data-act="addin">+ دخل</button><button class="btn" data-act="addout">+ مصروف</button><button class="btn ghost" data-act="rate">سعر صرف اليوم</button></div>';
@@ -862,7 +1083,8 @@ function viewSettings() {
     '<div class="grid2" style="margin-bottom:0"><div class="field"><label for="ca1">لون التمييز الأساسي</label><input id="ca1" type="color" value="' + th.a1 + '" style="padding:2px;height:44px"></div><div class="field"><label for="ca2">لون التمييز الثاني (تدرّج)</label><input id="ca2" type="color" value="' + th.a2 + '" style="padding:2px;height:44px"></div></div>' +
     '<div class="sub">ألوان جاهزة:</div><div class="actions">' + PRESETS.map(function (p, i) { return '<button class="btn sm" data-act="preset" data-v="' + i + '"><span class="sw" style="background:linear-gradient(135deg,' + p[1] + ',' + p[2] + ')"></span> ' + p[0] + '</button>'; }).join('') + '<button class="btn sm ghost" data-act="themereset">رجوع للأصلي</button></div><div class="sub">ألوان الدخل (أخضر) والمصروف (أحمر) ثابتة عشان تضل واضحة.</div></div>';
   h += '<h2 class="h">سلة المحذوفات</h2><div class="card">' + (S.trash.length ? '<div class="sub">كل شي بتحذفه بينحط هون وبتقدر ترجّعه. ما بينمسح لحاله. <bdi>' + S.trash.length + '</bdi> عنصر.</div>' + S.trash.slice().reverse().map(function (t) { return '<div class="tx"><div class="main"><div class="t">' + esc(t.label) + '</div><div class="sub">' + esc(t.kind) + ' · حُذف <bdi>' + esc(t.at) + '</bdi></div></div><button class="btn sm primary" data-act="trestore" data-id="' + t.id + '">استرجاع</button><button class="btn sm ghost danger" data-act="tpurge" data-id="' + t.id + '">حذف نهائي</button></div>'; }).join('') + '<div class="actions"><button class="btn sm danger" data-act="tempty">إفراغ السلة</button></div>' : '<div class="sub">السلة فاضية. اللي بتحذفه بيجي هون وبتقدر ترجّعه.</div>') + '</div>';
-  h += '<h2 class="h">قفل التطبيق</h2><div class="card"><div class="sub">' + (lockInfo() ? 'القفل شغّال. بيطلب الرمز كل ما تفتح التطبيق.' : 'رمز بيطلبه التطبيق عند الفتح.') + ' <b>هو قفل محلي بس:</b> بيخبّي الشاشة وما بيشفّر ملف البيانات، فأي حدا بيفتح ملفات اللابتوب بيقدر يقرأه. عند التفعيل بتاخد كود استرجاع تكتبه، وبياناتك ما بتنحذف أبدا بسبب القفل.</div><div class="actions">' + (lockInfo() ? '<button class="btn sm" data-act="lockNow">قفل هلق</button><button class="btn sm danger" data-act="lockOff">إزالة القفل</button>' : '<button class="btn sm primary" data-act="lockOn">تفعيل القفل</button>') + '</div></div>';
+  h += encSection();
+  if (!ENC.on) h += '<h2 class="h">قفل التطبيق</h2><div class="card"><div class="sub">' + (lockInfo() ? 'القفل شغّال. بيطلب الرمز كل ما تفتح التطبيق.' : 'رمز بيطلبه التطبيق عند الفتح.') + ' <b>هو قفل محلي بس:</b> بيخبّي الشاشة وما بيشفّر ملف البيانات، فأي حدا بيفتح ملفات اللابتوب بيقدر يقرأه. عند التفعيل بتاخد كود استرجاع تكتبه، وبياناتك ما بتنحذف أبدا بسبب القفل.</div><div class="actions">' + (lockInfo() ? '<button class="btn sm" data-act="lockNow">قفل هلق</button><button class="btn sm danger" data-act="lockOff">إزالة القفل</button>' : '<button class="btn sm primary" data-act="lockOn">تفعيل القفل</button>') + '</div></div>';
   h += '<h2 class="h">ربط التطبيق مع Claude Code</h2><div class="card"><div class="sub">ما في ربط مباشر. Claude Code بيشتغل على لابتوبك وبيقرأ ملف البيانات والتطبيق نفسه، وبتقدر تطلب منه يعدّل أو يضيف ميزات. هيك بيشتغل الربط: الملف هو نقطة الاتصال.</div>' +
     '<div class="money" style="margin:10px 0"><span>ملف البيانات: <b><bdi>' + (FS.status === 'ok' || FS.name ? esc(FS.name) : 'لسا ما اخترت') + '</bdi></b></span></div>' +
     (FS.name ? '<div class="sub">المتصفح ما بيعرض المسار الكامل. دور على هالاسم بمجلد اللي اخترته، أو انسخ مساره من مستكشف الملفات (Shift + كليك يمين، نسخ كمسار) وحطه مكان [PATH] بالنص تحت.</div>' : '<div class="sub">اختار مكان الحفظ من القسم فوق أول شي، بعدين انسخ مسار الملف وحطه مكان [PATH] بالنص.</div>') +
@@ -877,12 +1099,13 @@ function viewSettings() {
 
 /* ---------- render ---------- */
 function render() {
+  if (ENC.locked) return;
   applyTheme();
   showLock();
   if (lockInfo() && !unlocked) return;
   var r = rateFor(today()), ex = hasExact(today());
   var themeBtn = '<button class="ratepill" data-act="themetoggle" aria-label="تبديل الوضع الفاتح والداكن">' + (themeOf().mode === 'dark' ? '☀' : '🌙') + '</button>';
-  var lockBtn = lockInfo() ? '<button class="ratepill" data-act="lockNow">🔒 قفل</button>' : '';
+  var lockBtn = (lockInfo() || ENC.on) ? '<button class="ratepill" data-act="lockNow">🔒 قفل</button>' : '';
   var lb = S.settings.lastBackup, stale = !lb || (new Date(today()) - new Date(lb)) > 7 * 864e5;
   var h = '<header class="top"><h1>حساباتي<span class="spark"></span></h1><div class="actions" style="margin:0">' + drivePill() + themeBtn + lockBtn + '<button class="ratepill' + (stale ? ' warn' : '') + '" data-act="export" title="' + (lb ? 'آخر نسخة ' + esc(lb) : 'ما أخدت نسخة لسا') + '">⬇ نسخة احتياطية' + (lb ? ' <small><bdi>' + esc(lb) + '</bdi></small>' : '') + '</button><button class="ratepill' + (ex ? '' : ' warn') + '" data-act="rate">' + (ex ? 'سعر اليوم: <b><bdi>' + fmt(r, 2) + '</bdi></b> ل.س' : 'اكتب سعر صرف اليوم' + (r ? ' (آخر سعر <bdi>' + fmt(r, 2) + '</bdi>)' : '')) + '</button></div></header>';
   h += '<nav class="tabs">' + [['dash', 'الرئيسية'], ['tx', 'العمليات'], ['cal', 'التقويم'], ['work', 'شغلي'], ['save', 'المدخرات'], ['debts', 'الديون'], ['rep', 'التقارير'], ['set', 'الإعدادات']].map(function (t) { return '<button data-act="nav" data-v="' + t[0] + '" class="' + (UI.view === t[0] ? 'on' : '') + '">' + t[1] + '</button>'; }).join('') + '</nav>';
@@ -906,8 +1129,7 @@ function render() {
     var file = f.files[0]; if (!file) return;
     var rd = new FileReader();
     rd.onload = function () {
-      try { var d = JSON.parse(rd.result); if (!d || !d.tx || !d.jobs) throw 0; confirmBox('الاسترجاع بيستبدل البيانات الحالية. متأكد؟', function () { var b = blank(); for (var k in b) if (!(k in d)) d[k] = b[k]; S = d; save(); toast('تم الاسترجاع'); render(); }); }
-      catch (e) { toast('الملف مو نسخة صالحة'); }
+      decryptAny(rd.result).then(function (d) { if (!d) throw 0; confirmBox('الاسترجاع بيستبدل البيانات الحالية. متأكد؟', function () { var b = blank(); for (var k in b) if (!(k in d)) d[k] = b[k]; S = d; save(); toast('تم الاسترجاع'); render(); }); }).catch(function () { toast('الملف مو نسخة صالحة (أو العبارة غلط)'); });
     }; rd.readAsText(file);
   };
 }
@@ -993,7 +1215,7 @@ var A = {
   tpurge: function (e) { confirmBox('تحذف هالعنصر نهائيا؟ ما بيرجع', function () { S.trash = S.trash.filter(function (x) { return x.id !== e.id; }); save(); render(); }); return 1; },
   tempty: function () { confirmBox('تفرّغ السلة نهائيا؟ ما بترجع', function () { S.trash = []; save(); render(); }); return 1; },
   bkhide: function () { UI.bkHide = true; },
-  lockNow: function () { unlocked = false; showLock(); return 1; },
+  lockNow: function () { if (ENC.on) { encLockNow(); return 1; } unlocked = false; showLock(); return 1; },
   lockOn: function () { enableLock(); return 1; },
   lockOff: function () { disableLock(); return 1; },
   duehide: function () { UI.dueHide = true; },
@@ -1067,7 +1289,12 @@ var A = {
       onSave: function (v) { S.wexp.push({ id: uid(), title: v.title.trim(), amt: num(v.amt), cur: v.cur, date: v.date || today() }); save(); UI.wtab = 'exp'; render(); } }); return 1;
   },
   wxdel: function (e) { confirmBox('تحذف هالمصروف؟', function () { var x = find(S.wexp, e.id); var tid = trashPut('مصروف شغل', x.title, [{ coll: 'wexp', rec: x }]); S.wexp = S.wexp.filter(function (y) { return y.id !== e.id; }); afterDelete(x.title, tid); }); return 1; },
-  export: function () { S.settings.lastBackup = today(); save(); download('hesabati-backup-' + today() + '.json', JSON.stringify(S, null, 1), 'application/json'); toast('تم تنزيل النسخة'); },
+  export: function () { S.settings.lastBackup = today(); save(); packData(S).then(function (t) { download('hesabati-backup-' + today() + (ENC.on ? '-enc' : '') + '.json', t, 'application/json'); toast(ENC.on ? 'تم تنزيل نسخة مشفّرة' : 'تم تنزيل النسخة'); }); return 1; },
+  encon: function () { encEnable(); return 1; },
+  encoff: function () { encDisable(); return 1; },
+  encpass: function () { encChangePass(false); return 1; },
+  encrec: function () { encNewRec(); return 1; },
+  encplain: function () { confirmBox('بينزل ملف غير مشفّر ومقروء لأي حدا. تنزّل؟ احذفه بعد ما تخلص.', function () { download('hesabati-PLAIN-' + today() + '.json', JSON.stringify(S, null, 1), 'application/json'); }); return 1; },
   import: function () { document.getElementById('impfile').click(); return 1; },
   csv: function () {
     var rows = [['date', 'type', 'title', 'category', 'tags', 'amount', 'currency', 'rate_syp_per_usd', 'usd', 'syp']];
@@ -1085,7 +1312,7 @@ var A = {
     return 1;
   },
   fspick: function () { fsPick(); return 1; },
-  safedl: function (e) { var x = safeList()[+e.v]; if (x) download('hesabati-' + x.tag + '-' + x.at.slice(0, 10) + '.json', JSON.stringify(x.data, null, 1), 'application/json'); return 1; },
+  safedl: function (e) { var x = safeList()[+e.v]; if (x) download('hesabati-' + x.tag + '-' + x.at.slice(0, 10) + (x.enc ? '-enc' : '') + '.json', x.enc || JSON.stringify(x.data, null, 1), 'application/json'); return 1; },
   drvsavecid: function () { var v = (document.getElementById('drvcid').value || '').trim(); if (v && !/\.apps\.googleusercontent\.com$/.test(v)) { toast('الـ Client ID لازم ينتهي بـ apps.googleusercontent.com'); return 1; } if (v !== DST.cid) { DST.cid = v; DST.on = false; DST.fileId = ''; DST.mod = ''; DST.hash = ''; DR.token = ''; DR.ready = false; dstSave(); DR.status = v ? 'off' : 'nocid'; } toast('انحفظ'); return; },
   drvconnect: function () { var v = (document.getElementById('drvcid') || {}).value; if (v && v.trim() !== DST.cid) { A.drvsavecid(); } driveSyncNow(true); return 1; },
   drvpill: function () { if (DR.status === 'conflict') { toast('في قرار معلّق، دوس زامن من الإعدادات'); } DR.status = DR.status === 'conflict' ? 'ok' : DR.status; driveSyncNow(true); return 1; },
@@ -1100,10 +1327,6 @@ document.addEventListener('click', function (ev) {
   if (!r) { save(); render(); }
 });
 window.__hesabati = { get: function () { return S; }, fs: FS };
-applyTheme();
-runRec();
-render();
-fsInit();
-driveInit();
-showLock();
+function bootApp() { ENC.booted = true; applyTheme(); runRec(); render(); fsInit(); driveInit(); showLock(); }
+if (ENC.locked) { applyTheme(); showEncLock(); } else bootApp();
 })();
