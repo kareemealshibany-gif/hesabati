@@ -1,6 +1,6 @@
 (function () {
 'use strict';
-var KEY = 'hesabati-v1';
+var KEY = 'hesabati-v1', APP_V = 12, APP_DATE = '2026-12-07';
 var MONTHS = ['كانون الثاني','شباط','آذار','نيسان','أيار','حزيران','تموز','آب','أيلول','تشرين الأول','تشرين الثاني','كانون الأول'];
 var WEEK = ['سبت','أحد','اثنين','ثلاثاء','أربعاء','خميس','جمعة'];
 var SOURCES = ['راتب الشغل','فريلانس','أخرى'];
@@ -443,7 +443,23 @@ function loadGIS() {
     document.head.appendChild(s);
   });
 }
+var TOKKEY = 'hesabati-drive-tok';
+function tokLoad() { if (DR.token) return; try { var t = JSON.parse(localStorage.getItem(TOKKEY)); if (t && t.cid === DST.cid && t.exp > Date.now() + 120000) { DR.token = t.token; DR.exp = t.exp; } } catch (e) {} }
+function tokSave() { try { localStorage.setItem(TOKKEY, JSON.stringify({ token: DR.token, exp: DR.exp, cid: DST.cid })); } catch (e) {} }
+function tokClear() { DR.token = ''; DR.exp = 0; try { localStorage.removeItem(TOKKEY); } catch (e) {} }
+var drvRefT = null, gestureArmed = false;
+/* A browser only lets a popup open from a real click or key press. If the silent attempt is blocked we retry on the user's next interaction anywhere in the app. */
+function armGesture() {
+  if (gestureArmed || !DST.cid || !DST.on) return; gestureArmed = true;
+  var h = function () { document.removeEventListener('pointerdown', h, true); document.removeEventListener('keydown', h, true); gestureArmed = false; if (DR.status !== 'ok' || !(DR.token && Date.now() < DR.exp - 60000)) driveSyncNow(true); };
+  document.addEventListener('pointerdown', h, true); document.addEventListener('keydown', h, true);
+}
+function scheduleRefresh() {
+  clearTimeout(drvRefT); if (!DR.exp) return;
+  drvRefT = setTimeout(function () { if (ENC.locked || !DST.on) return; tokClear(); driveToken(false).then(function () { if (DR.status !== 'conflict') driveSyncNow(false); }, function () { armGesture(); }); }, Math.max(30000, DR.exp - Date.now() - 300000));
+}
 function driveToken(interactive) {
+  tokLoad();
   if (DR.token && Date.now() < DR.exp - 60000) return Promise.resolve(DR.token);
   if (location.protocol === 'file:') return Promise.reject(new Error('origin'));
   return loadGIS().then(function () {
@@ -451,12 +467,12 @@ function driveToken(interactive) {
       DR.tc = google.accounts.oauth2.initTokenClient({
         client_id: DST.cid, scope: DSCOPE,
         callback: function (r) {
-          if (r && r.access_token) { DR.token = r.access_token; DR.exp = Date.now() + (r.expires_in || 3600) * 1000; DST.on = true; dstSave(); res(DR.token); }
+          if (r && r.access_token) { DR.token = r.access_token; DR.exp = Date.now() + (r.expires_in || 3600) * 1000; DST.on = true; dstSave(); tokSave(); scheduleRefresh(); res(DR.token); }
           else rej(new Error((r && (r.error_description || r.error)) || 'denied'));
         },
         error_callback: function (e) { rej(new Error((e && e.type) || 'popup')); }
       });
-      DR.tc.requestAccessToken({ prompt: interactive ? (DST.on ? '' : 'consent') : '' });
+      DR.tc.requestAccessToken(DST.hint ? { prompt: DST.on ? '' : 'consent', login_hint: DST.hint } : { prompt: DST.on ? '' : 'consent' });
     });
   });
 }
@@ -466,7 +482,7 @@ function dfetch(url, opt, retried) {
     opt.headers.Authorization = 'Bearer ' + tk;
     return fetch(url, opt);
   }).then(function (r) {
-    if (r.status === 401 && !retried) { DR.token = ''; return dfetch(url, opt, true); }
+    if (r.status === 401 && !retried) { tokClear(); return dfetch(url, opt, true); }
     if (!r.ok) return r.text().then(function (t) { var e = new Error('HTTP ' + r.status + ' ' + t.slice(0, 160)); e.status = r.status; throw e; });
     return r;
   });
@@ -525,7 +541,7 @@ function driveFail(e) {
   var m = String(e && e.message || e);
   if (/origin/.test(m)) driveSet('error', 'غوغل ما بيشتغل من ملف مفتوح بالدبل كليك. شغّل التطبيق من العنوان المحلي أو من رابط https (شوف الشرح).');
   else if (/offline|Failed to fetch|NetworkError/i.test(m)) driveSet('offline', 'التغييرات محفوظة هون وبتنرفع لما يرجع الإنترنت.');
-  else if (/popup|denied|access_denied|immediate|interaction|user_logged_out/i.test(m)) driveSet('signedout', 'لازم تضغط وتسجل دخول من جديد (جلسة غوغل انتهت).');
+  else if (/popup|denied|access_denied|immediate|interaction|user_logged_out/i.test(m)) { driveSet('signedout', 'المتصفح منع الاتصال التلقائي. اضغط أي مكان بالتطبيق أو دوس زر الاتصال.'); armGesture(); }
   else driveSet('error', m);
 }
 function driveSyncNow(interactive) {
@@ -545,7 +561,7 @@ function driveQueue() {
 }
 function driveInit() {
   if (!DST.cid || !DST.on) return;
-  setTimeout(function () { driveSyncNow(false); }, 600);   /* silent re-sign-in; may ask for a click if Google needs it */
+  tokLoad(); if (DR.token) scheduleRefresh(); setTimeout(function () { driveSyncNow(false); }, 600);   /* silent re-sign-in; if the browser blocks the popup, the next click retries */
   document.addEventListener('visibilitychange', function () { if (!document.hidden && DR.ready) driveSyncNow(false); });
   window.addEventListener('online', function () { if (DR.ready) driveSyncNow(false); });
 }
@@ -555,11 +571,13 @@ function driveSection() {
   h += '<div class="sub">بتتخزن بياناتك بمساحة خاصة بالتطبيق بحسابك على غوغل درايف (ما بتظهر بين ملفاتك، ولا بيقدر التطبيق يقرأ أي ملف تاني). تسجّل دخول من أي جهاز وبترجع بياناتك. الصلاحية الوحيدة: drive.appdata.</div>';
   if (onFile) h += '<div class="banner" style="margin-top:10px"><span>أنت فاتح التطبيق بالدبل كليك (file://) وغوغل ما بيسمح بتسجيل الدخول من هيك. شغّل التطبيق من العنوان المحلي <bdi>http://localhost:8765</bdi> (ملف التشغيل بالمجلد) أو من رابط https. الشرح بملف <b>إعداد_غوغل.txt</b>.</span></div>';
   h += '<div class="field"><label for="drvcid">Client ID (من Google Cloud)</label><input id="drvcid" dir="ltr" placeholder="xxxxxxxx.apps.googleusercontent.com" value="' + esc(DST.cid || '') + '"></div>';
-  h += '<div class="actions"><button class="btn sm" data-act="drvsavecid">احفظ الـ Client ID</button>';
+  h += '<div class="field"><label for="drvhint">إيميل غوغل (اختياري، بيسرّع الدخول التلقائي)</label><input id="drvhint" dir="ltr" type="email" placeholder="you@gmail.com" value="' + esc(DST.hint || '') + '"></div>';
+  h += '<div class="actions"><button class="btn sm" data-act="drvsavecid">احفظ</button>';
   if (DST.cid) h += '<button class="btn sm primary" data-act="drvconnect">' + (DST.on ? 'زامن هلق' : 'سجّل دخول بغوغل واتصل') + '</button>';
   if (DST.on) h += '<button class="btn sm danger" data-act="drvoff">افصل الاتصال</button>';
   h += '</div>';
   if (DST.cid) h += '<div class="sub">الحالة: <b id="drvstat">' + esc(DLABEL[DR.status] || '') + (DR.last && DR.status === 'ok' ? ' · آخر مزامنة <bdi>' + DR.last + '</bdi>' : '') + (DR.err ? '<br><small>' + esc(DR.err) + '</small>' : '') + '</b></div>';
+  h += '<div class="sub">الاتصال التلقائي: بعد ما توافق مرة، التطبيق بيحاول يرجع يتصل لحاله كل ما تفتحه وبيجدّد الإذن قبل ما ينتهي. بدون سيرفر، غوغل ما بتعطي إذن دائم، فإذا المتصفح منع النافذة التلقائية بيكفي تضغط أي مكان بالتطبيق مرة. الإذن المؤقت (ساعة) محفوظ بهالمتصفح.</div>';
   h += '<div class="sub">كل تغيير بيترفع تلقائيا بعد ثواني. إذا اختلفت نسختين (جهازين) بسألك قبل ما يتغير شي وبتنحفظ نسخة أمان (آخر نسختين بس). الـ Client ID محفوظ بهالجهاز بس، مو بملف البيانات.</div></div>';
   return h;
 }
@@ -1083,6 +1101,7 @@ function viewSettings() {
     '<div class="grid2" style="margin-bottom:0"><div class="field"><label for="ca1">لون التمييز الأساسي</label><input id="ca1" type="color" value="' + th.a1 + '" style="padding:2px;height:44px"></div><div class="field"><label for="ca2">لون التمييز الثاني (تدرّج)</label><input id="ca2" type="color" value="' + th.a2 + '" style="padding:2px;height:44px"></div></div>' +
     '<div class="sub">ألوان جاهزة:</div><div class="actions">' + PRESETS.map(function (p, i) { return '<button class="btn sm" data-act="preset" data-v="' + i + '"><span class="sw" style="background:linear-gradient(135deg,' + p[1] + ',' + p[2] + ')"></span> ' + p[0] + '</button>'; }).join('') + '<button class="btn sm ghost" data-act="themereset">رجوع للأصلي</button></div><div class="sub">ألوان الدخل (أخضر) والمصروف (أحمر) ثابتة عشان تضل واضحة.</div></div>';
   h += '<h2 class="h">سلة المحذوفات</h2><div class="card">' + (S.trash.length ? '<div class="sub">كل شي بتحذفه بينحط هون وبتقدر ترجّعه. ما بينمسح لحاله. <bdi>' + S.trash.length + '</bdi> عنصر.</div>' + S.trash.slice().reverse().map(function (t) { return '<div class="tx"><div class="main"><div class="t">' + esc(t.label) + '</div><div class="sub">' + esc(t.kind) + ' · حُذف <bdi>' + esc(t.at) + '</bdi></div></div><button class="btn sm primary" data-act="trestore" data-id="' + t.id + '">استرجاع</button><button class="btn sm ghost danger" data-act="tpurge" data-id="' + t.id + '">حذف نهائي</button></div>'; }).join('') + '<div class="actions"><button class="btn sm danger" data-act="tempty">إفراغ السلة</button></div>' : '<div class="sub">السلة فاضية. اللي بتحذفه بيجي هون وبتقدر ترجّعه.</div>') + '</div>';
+  h += '<h2 class="h">عن التطبيق</h2><div class="card"><div class="sub">رقم النسخة: <b><bdi>v' + APP_V + '</bdi></b> · <bdi>' + APP_DATE + '</bdi> · ملف الصفحة: <bdi>' + (window.INDEX_V ? 'v' + window.INDEX_V : 'غير محدد') + '</bdi>' + (window.INDEX_V && window.INDEX_V !== APP_V ? ' <b style="color:var(--amber)">(مو متطابق: حدّث الصفحة بـ Ctrl+F5)</b>' : '') + '</div></div>';
   h += encSection();
   if (!ENC.on) h += '<h2 class="h">قفل التطبيق</h2><div class="card"><div class="sub">' + (lockInfo() ? 'القفل شغّال. بيطلب الرمز كل ما تفتح التطبيق.' : 'رمز بيطلبه التطبيق عند الفتح.') + ' <b>هو قفل محلي بس:</b> بيخبّي الشاشة وما بيشفّر ملف البيانات، فأي حدا بيفتح ملفات اللابتوب بيقدر يقرأه. عند التفعيل بتاخد كود استرجاع تكتبه، وبياناتك ما بتنحذف أبدا بسبب القفل.</div><div class="actions">' + (lockInfo() ? '<button class="btn sm" data-act="lockNow">قفل هلق</button><button class="btn sm danger" data-act="lockOff">إزالة القفل</button>' : '<button class="btn sm primary" data-act="lockOn">تفعيل القفل</button>') + '</div></div>';
   h += '<h2 class="h">ربط التطبيق مع Claude Code</h2><div class="card"><div class="sub">ما في ربط مباشر. Claude Code بيشتغل على لابتوبك وبيقرأ ملف البيانات والتطبيق نفسه، وبتقدر تطلب منه يعدّل أو يضيف ميزات. هيك بيشتغل الربط: الملف هو نقطة الاتصال.</div>' +
@@ -1313,10 +1332,10 @@ var A = {
   },
   fspick: function () { fsPick(); return 1; },
   safedl: function (e) { var x = safeList()[+e.v]; if (x) download('hesabati-' + x.tag + '-' + x.at.slice(0, 10) + (x.enc ? '-enc' : '') + '.json', x.enc || JSON.stringify(x.data, null, 1), 'application/json'); return 1; },
-  drvsavecid: function () { var v = (document.getElementById('drvcid').value || '').trim(); if (v && !/\.apps\.googleusercontent\.com$/.test(v)) { toast('الـ Client ID لازم ينتهي بـ apps.googleusercontent.com'); return 1; } if (v !== DST.cid) { DST.cid = v; DST.on = false; DST.fileId = ''; DST.mod = ''; DST.hash = ''; DR.token = ''; DR.ready = false; dstSave(); DR.status = v ? 'off' : 'nocid'; } toast('انحفظ'); return; },
+  drvsavecid: function () { var v = (document.getElementById('drvcid').value || '').trim(); if (v && !/\.apps\.googleusercontent\.com$/.test(v)) { toast('الـ Client ID لازم ينتهي بـ apps.googleusercontent.com'); return 1; } if (v !== DST.cid) { DST.cid = v; DST.on = false; DST.fileId = ''; DST.mod = ''; DST.hash = ''; tokClear(); DR.ready = false; dstSave(); DR.status = v ? 'off' : 'nocid'; } var hv = ((document.getElementById('drvhint') || {}).value || '').trim(); DST.hint = hv; dstSave(); toast('انحفظ'); return; },
   drvconnect: function () { var v = (document.getElementById('drvcid') || {}).value; if (v && v.trim() !== DST.cid) { A.drvsavecid(); } driveSyncNow(true); return 1; },
   drvpill: function () { if (DR.status === 'conflict') { toast('في قرار معلّق، دوس زامن من الإعدادات'); } DR.status = DR.status === 'conflict' ? 'ok' : DR.status; driveSyncNow(true); return 1; },
-  drvoff: function () { DST.on = false; DR.ready = false; DR.token = ''; dstSave(); driveSet('off'); render(); return 1; },
+  drvoff: function () { DST.on = false; DR.ready = false; tokClear(); clearTimeout(drvRefT); dstSave(); driveSet('off'); render(); return 1; },
   fsgrant: function () { fsGrant(); return 1; },
   wipe: function () { confirmBox('متأكد بدك تمسح كل البيانات؟', function () { S = blank(); save(); render(); }); return 1; }
 };
