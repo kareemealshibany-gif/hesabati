@@ -1,6 +1,6 @@
 (function () {
 'use strict';
-var KEY = 'hesabati-v1', APP_V = 21, APP_DATE = '2026-12-07';
+var KEY = 'hesabati-v1', APP_V = 22, APP_DATE = '2026-12-07';
 var MONTHS = ['كانون الثاني','شباط','آذار','نيسان','أيار','حزيران','تموز','آب','أيلول','تشرين الأول','تشرين الثاني','كانون الأول'];
 var WEEK = ['سبت','أحد','اثنين','ثلاثاء','أربعاء','خميس','جمعة'];
 var SOURCES = ['راتب الشغل','فريلانس','أخرى'];
@@ -11,7 +11,7 @@ function blank() { return { v: 1, settings: { openUSD: 0, openSYP: 0, lastBackup
 var ENC = { on: false, locked: false, raw: null, key: null, wraps: null, chain: Promise.resolve(), booted: false };
 var S = load();
 function load() {
-  try { var r = localStorage.getItem(KEY); if (r && r.slice(0, 300).indexOf('"hesabati_enc"') >= 0) { ENC.on = true; ENC.locked = true; return blank(); } if (r) { var d = JSON.parse(r); var b = blank(); for (var k in b) if (!(k in d)) d[k] = b[k]; return d; } } catch (e) {}
+  try { var r = localStorage.getItem(KEY); if (r && r.slice(0, 300).indexOf('"hesabati_enc"') >= 0) { ENC.on = true; ENC.locked = true; return blank(); } if (r) { return normalize(JSON.parse(r)); } } catch (e) {}
   return blank();
 }
 function save() {
@@ -65,7 +65,60 @@ function fsWrite() {
     if (FS.note) { FS.note = false; toast('اتحدّث ملف اللابتوب بآخر بيانات من غوغل درايف ' + FS.last); }
   }).catch(function (e) { setDirty(true); FS.status = 'needperm'; FS.err = String(e && e.message || e); render(); });
 }
-function normalize(d) { var b = blank(); for (var k in b) if (!(k in d)) d[k] = b[k]; return d; }
+/* every load path (localStorage, import, file, Drive) passes through normalize: unknown fields get defaults and every value is coerced to a safe shape, so a hand-crafted backup cannot inject HTML or break rendering */
+function cleanDate(s) { s = String(s == null ? '' : s).slice(0, 10); return /^\d{4}-\d{2}-\d{2}$/.test(s) ? s : ''; }
+function cleanId(s) { s = String(s == null ? '' : s); return /^[\w-]{1,80}$/.test(s) ? s : uid(); }
+function cleanStr(s) { return String(s == null ? '' : s).slice(0, 500); }
+function cleanCur(c) { return c === 'SYP' ? 'SYP' : 'USD'; }
+function cleanHex(x) { return /^#[0-9a-fA-F]{6}$/.test(x) ? x : ''; }
+function cleanPay(p) { p = p && typeof p === 'object' ? p : {}; return { id: cleanId(p.id), amt: num(p.amt), date: cleanDate(p.date) || today() }; }
+function cleanMove(m) { m = m && typeof m === 'object' ? m : {}; return { id: cleanId(m.id), type: m.type === 'wd' ? 'wd' : 'dep', amt: num(m.amt), date: cleanDate(m.date) || today(), note: cleanStr(m.note) }; }
+function cleanTx(t) {
+  t = t && typeof t === 'object' ? t : {};
+  var r = { id: cleanId(t.id), type: t.type === 'in' ? 'in' : 'out', title: cleanStr(t.title), amt: num(t.amt), cur: cleanCur(t.cur), date: cleanDate(t.date) || today(), cat: cleanStr(t.cat) };
+  if (Array.isArray(t.tags)) { var tg = t.tags.map(cleanStr).filter(Boolean).slice(0, 20); if (tg.length) r.tags = tg; }
+  if (t.recId) r.recId = cleanId(t.recId); if (t.jobId) r.jobId = cleanId(t.jobId); if (t.payId) r.payId = cleanId(t.payId);
+  return r;
+}
+function cleanJob(j) {
+  j = j && typeof j === 'object' ? j : {};
+  return { id: cleanId(j.id), kind: { job: 1, group: 1, task: 1 }[j.kind] ? j.kind : 'job', title: cleanStr(j.title), client: cleanStr(j.client), due: cleanStr(j.due), price: num(j.price), cur: cleanCur(j.cur), status: j.status === 'done' ? 'done' : 'active', groupId: j.groupId ? cleanId(j.groupId) : '', createdAt: cleanDate(j.createdAt) || today(), doneAt: cleanDate(j.doneAt), payments: Array.isArray(j.payments) ? j.payments.map(cleanPay) : [] };
+}
+function cleanWexp(x) { x = x && typeof x === 'object' ? x : {}; return { id: cleanId(x.id), title: cleanStr(x.title), amt: num(x.amt), cur: cleanCur(x.cur), date: cleanDate(x.date) || today() }; }
+function cleanSave(g) { g = g && typeof g === 'object' ? g : {}; return { id: cleanId(g.id), name: cleanStr(g.name), target: num(g.target), cur: cleanCur(g.cur), createdAt: cleanDate(g.createdAt) || today(), moves: Array.isArray(g.moves) ? g.moves.map(cleanMove) : [] }; }
+function cleanRec(r) {
+  r = r && typeof r === 'object' ? r : {};
+  return { id: cleanId(r.id), type: r.type === 'in' ? 'in' : 'out', title: cleanStr(r.title), amt: num(r.amt), cur: cleanCur(r.cur), cat: cleanStr(r.cat), day: Math.min(31, Math.max(1, Math.round(num(r.day)) || 1)), start: cleanDate(r.start) || today(), end: cleanDate(r.end), active: r.active !== false, done: Array.isArray(r.done) ? r.done.map(function (x) { return /^\d{4}-\d{2}$/.test(x) ? x : ''; }).filter(Boolean) : [] };
+}
+function cleanDebt(d) {
+  d = d && typeof d === 'object' ? d : {};
+  return { id: cleanId(d.id), dir: d.dir === 'owe' ? 'owe' : 'owed', person: cleanStr(d.person), amt: num(d.amt), cur: cleanCur(d.cur), date: cleanDate(d.date) || today(), due: cleanDate(d.due), note: cleanStr(d.note), pays: Array.isArray(d.pays) ? d.pays.map(cleanPay) : [] };
+}
+function cleanTrashItem(it) {
+  it = it && typeof it === 'object' ? it : {};
+  var coll = { tx: 1, jobs: 1, wexp: 1, saves: 1, rec: 1, debts: 1, jobpay: 1, savemove: 1, debtpay: 1 }[it.coll] ? it.coll : '';
+  if (!coll) return null;
+  var fn = { tx: cleanTx, jobs: cleanJob, wexp: cleanWexp, saves: cleanSave, rec: cleanRec, debts: cleanDebt, jobpay: cleanPay, savemove: cleanMove, debtpay: cleanPay }[coll];
+  return { coll: coll, parent: it.parent ? cleanId(it.parent) : '', rec: fn(it.rec) };
+}
+function normalize(d) {
+  d = d && typeof d === 'object' ? d : {};
+  var b = blank(); for (var k in b) if (!(k in d)) d[k] = b[k];
+  var st = d.settings && typeof d.settings === 'object' ? d.settings : {};
+  d.settings = { openUSD: num(st.openUSD), openSYP: num(st.openSYP), lastBackup: cleanDate(st.lastBackup) };
+  if (st.theme && typeof st.theme === 'object') d.settings.theme = { mode: st.theme.mode === 'light' ? 'light' : 'dark', a1: cleanHex(st.theme.a1) || '#5fd6b8', a2: cleanHex(st.theme.a2) || '#7da4ff' };
+  var rates = {}, src = d.rates && typeof d.rates === 'object' ? d.rates : {};
+  for (var dk in src) { var kd = cleanDate(dk), rv = num(src[dk]); if (kd && rv > 0) rates[kd] = rv; }
+  d.rates = rates;
+  d.tx = (Array.isArray(d.tx) ? d.tx : []).map(cleanTx);
+  d.jobs = (Array.isArray(d.jobs) ? d.jobs : []).map(cleanJob);
+  d.wexp = (Array.isArray(d.wexp) ? d.wexp : []).map(cleanWexp);
+  d.saves = (Array.isArray(d.saves) ? d.saves : []).map(cleanSave);
+  d.rec = (Array.isArray(d.rec) ? d.rec : []).map(cleanRec);
+  d.debts = (Array.isArray(d.debts) ? d.debts : []).map(cleanDebt);
+  d.trash = (Array.isArray(d.trash) ? d.trash : []).map(function (e) { e = e && typeof e === 'object' ? e : {}; return { id: cleanId(e.id), kind: cleanStr(e.kind), label: cleanStr(e.label), at: cleanStr(e.at), items: (Array.isArray(e.items) ? e.items : []).map(cleanTrashItem).filter(Boolean) }; });
+  return d;
+}
 function parseData(txt) { try { var d = JSON.parse(txt); return d && d.tx && d.jobs ? normalize(d) : null; } catch (e) { return null; } }
 function stable(d) { return JSON.stringify([d.settings && d.settings.openUSD, d.settings && d.settings.openSYP, d.rates, d.tx, d.jobs, d.wexp, d.saves, d.rec, d.debts, d.trash]); }
 function byId(arr) { var m = {}; (arr || []).forEach(function (x) { m[x.id] = x; }); return m; }
@@ -648,7 +701,7 @@ function closeWelcome() { var w = document.getElementById('welcome'); if (w) w.r
 function showWelcome() {
   if (!welcomeNeeded() || document.getElementById('welcome')) return;
   var w = document.createElement('div'); w.id = 'welcome';
-  w.innerHTML = '<div class="wbox"><h1>حساباتي<span class="spark"></span></h1><p class="sub">أهلا. هاد أول فتح على هالجهاز.</p>' + (inAppBrowser() ? '<div class="banner"><span>شكلك فاتح الرابط من داخل تطبيق (تيليغرام/واتساب/…). غوغل بتمنع تسجيل الدخول من هيك. دوس على ⋯ واختار "افتح بالمتصفح" (Chrome أو Safari).</span></div>' : '') + +
+  w.innerHTML = '<div class="wbox"><h1>حساباتي<span class="spark"></span></h1><p class="sub">أهلا. هاد أول فتح على هالجهاز.</p>' + (inAppBrowser() ? '<div class="banner"><span>شكلك فاتح الرابط من داخل تطبيق (تيليغرام/واتساب/…). غوغل بتمنع تسجيل الدخول من هيك. دوس على ⋯ واختار "افتح بالمتصفح" (Chrome أو Safari).</span></div>' : '') +
     '<div class="card"><h3>عندي حساباتي على جهاز تاني</h3><p class="sub">اربط حساب غوغل تبعك وبترجع بياناتك. إذا كانت مشفّرة بنسألك عن عبارة التشفير القديمة (ما تعمل تشفير جديد).</p>' +
     '<div class="field"><label for="wcid">Client ID (نفسه تبع الجهاز التاني)</label><input id="wcid" dir="ltr" placeholder="xxxx.apps.googleusercontent.com" value="' + esc(DST.cid || '') + '"></div>' +
     '<div class="field"><label for="whint">إيميل غوغل (اختياري)</label><input id="whint" dir="ltr" type="email" value="' + esc(DST.hint || '') + '"></div>' +
@@ -701,7 +754,7 @@ function encPrecheck(next) {
 }
 /* ---------- theme ---------- */
 var PRESETS = [['أخضر', '#5fd6b8', '#7da4ff'], ['بنفسجي', '#a58bff', '#ff8bd1'], ['أزرق', '#5aa9ff', '#5fe0d0'], ['برتقالي', '#ffa04d', '#ff6b8b'], ['وردي', '#ff7eb6', '#b48bff']];
-function themeOf() { var t = (S.settings && S.settings.theme) || {}; if (!t.mode) { try { t = JSON.parse(localStorage.getItem('hesabati-theme')) || {}; } catch (e) { t = {}; } } return { mode: t.mode === 'light' ? 'light' : 'dark', a1: t.a1 || '#5fd6b8', a2: t.a2 || '#7da4ff' }; }
+function themeOf() { var t = (S.settings && S.settings.theme) || {}; if (!t.mode) { try { t = JSON.parse(localStorage.getItem('hesabati-theme')) || {}; } catch (e) { t = {}; } } return { mode: t.mode === 'light' ? 'light' : 'dark', a1: cleanHex(t.a1) || '#5fd6b8', a2: cleanHex(t.a2) || '#7da4ff' }; }
 function lum(hex) { var n = parseInt(hex.slice(1), 16), r = (n >> 16) & 255, g = (n >> 8) & 255, b = n & 255; return (0.299 * r + 0.587 * g + 0.114 * b) / 255; }
 function applyTheme() {
   var t = themeOf(), r = document.documentElement;
@@ -871,7 +924,7 @@ function txForm(type, t) {
       if (t && t.jobId) { rec.jobId = t.jobId; rec.payId = t.payId; }
       if (t) S.tx[S.tx.indexOf(t)] = rec; else S.tx.push(rec);
       save();
-      var need = v.cur !== 'USD' || true;
+      var need = v.cur !== 'USD';
       render();
       if (!rateFor(v.date) && need) askRate(v.date);
       else if (!hasExact(v.date) && v.date === today()) askRate(v.date);
@@ -1365,7 +1418,7 @@ function render() {
     var file = f.files[0]; if (!file) return;
     var rd = new FileReader();
     rd.onload = function () {
-      decryptAny(rd.result).then(function (d) { if (!d) throw 0; confirmBox('الاسترجاع بيستبدل البيانات الحالية. متأكد؟', function () { var b = blank(); for (var k in b) if (!(k in d)) d[k] = b[k]; S = d; save(); toast('تم الاسترجاع'); render(); }); }).catch(function () { toast('الملف مو نسخة صالحة (أو العبارة غلط)'); });
+      decryptAny(rd.result).then(function (d) { if (!d) throw 0; confirmBox('الاسترجاع بيستبدل البيانات الحالية. متأكد؟ (بتنحفظ نسخة أمان من الحالية أول)', function () { downloadSnapshot(S, 'before-import'); var b = blank(); for (var k in b) if (!(k in d)) d[k] = b[k]; S = d; save(); toast('تم الاسترجاع'); render(); }); }).catch(function () { toast('الملف مو نسخة صالحة (أو العبارة غلط)'); });
     }; rd.readAsText(file);
   };
 }
@@ -1518,7 +1571,7 @@ var A = {
     openForm({ title: 'دفعة على: ' + j.title, fields: [{ k: 'amt', label: 'المبلغ اللي قبضته (' + curName(j.cur) + ')', inputmode: 'decimal' }, { k: 'date', label: 'تاريخ القبض', type: 'date', value: today() }, { k: 'personal', label: 'سجّلها كمان كدخل فريلانس بحسابي الشخصي', type: 'check', value: true }],
       validate: function (v) { return num(v.amt) > 0 ? '' : 'اكتب مبلغ صحيح'; },
       onSave: function (v) {
-        var pid = uid(); j.payments.push({ id: pid, amt: num(v.amt), date: v.date || today() });
+        var pid = uid(); j.payments = j.payments || []; j.payments.push({ id: pid, amt: num(v.amt), date: v.date || today() });
         if (v.personal) S.tx.push({ id: uid(), type: 'in', title: j.title, amt: num(v.amt), cur: j.cur, date: v.date || today(), cat: 'فريلانس', jobId: j.id, payId: pid });
         save(); render(); if (v.personal && j.cur !== 'USD' && !rateFor(v.date)) askRate(v.date);
       } }); return 1;
@@ -1540,7 +1593,7 @@ var A = {
   csv: function () {
     var rows = [['date', 'type', 'title', 'category', 'tags', 'amount', 'currency', 'rate_syp_per_usd', 'usd', 'syp']];
     S.tx.slice().sort(function (a, b) { return a.date.localeCompare(b.date); }).forEach(function (t) { rows.push([t.date, t.type, t.title, t.cat, (t.tags || []).join(' '), t.amt, t.cur, rateFor(t.date) || '', toUSD(t.amt, t.cur, t.date).toFixed(2), Math.round(toSYP(t.amt, t.cur, t.date))]); });
-    download('hesabati-transactions.csv', '\ufeff' + rows.map(function (r) { return r.map(function (c) { return '"' + String(c).replace(/"/g, '""') + '"'; }).join(','); }).join('\n'), 'text/csv'); return 1;
+    download('hesabati-transactions.csv', '\ufeff' + rows.map(function (r) { return r.map(function (c) { c = String(c == null ? '' : c); if (/^[=+\-@]/.test(c)) c = "'" + c; return '"' + c.replace(/"/g, '""') + '"'; }).join(','); }).join('\n'), 'text/csv'); return 1;
   },
   opening: function () {
     openForm({ title: 'رصيد البداية', fields: [{ k: 'u', label: 'دولار', value: S.settings.openUSD || '', inputmode: 'decimal' }, { k: 's', label: 'ليرة سورية', value: S.settings.openSYP || '', inputmode: 'decimal' }],
@@ -1560,7 +1613,7 @@ var A = {
   drvdiag: function () { driveDiagRun(); return 1; },
   drvoff: function () { DST.on = false; DR.ready = false; tokClear(); clearTimeout(drvRefT); dstSave(); driveSet('off'); render(); return 1; },
   fsgrant: function () { fsGrant(); return 1; },
-  wipe: function () { confirmBox('متأكد بدك تمسح كل البيانات؟', function () { S = blank(); save(); render(); }); return 1; }
+  wipe: function () { confirmBox('متأكد بدك تمسح كل البيانات؟ المسح بينتقل لملف الحفظ ولغوغل درايف كمان. بتنحفظ نسخة أمان قبل (آخر نسختين، قسم نسخ الأمان بالإعدادات).', function () { downloadSnapshot(S, 'before-wipe'); S = blank(); save(); render(); }); return 1; }
 };
 document.addEventListener('click', function (ev) {
   var el = ev.target.closest('[data-act]'); if (!el) return;
